@@ -9,6 +9,8 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // Idempotent: backend-v2 (Rust) may already bootstrap these tables on startup.
+        if (!Schema::hasTable('tenant_divisions')) {
         Schema::create('tenant_divisions', function (Blueprint $table) {
             $table->uuid('id')->primary();
             $table->foreignUuid('tenant_id')->constrained('tenants')->cascadeOnDelete();
@@ -22,7 +24,9 @@ return new class extends Migration
             $table->unique(['tenant_id', 'slug'], 'uq_tenant_divisions_slug');
             $table->index('tenant_id', 'idx_tenant_divisions_tenant');
         });
+        }
 
+        if (!Schema::hasTable('membership_divisions')) {
         Schema::create('membership_divisions', function (Blueprint $table) {
             $table->foreignUuid('membership_id')->constrained('user_tenant_memberships')->cascadeOnDelete();
             $table->foreignUuid('division_id')->constrained('tenant_divisions')->cascadeOnDelete();
@@ -31,6 +35,7 @@ return new class extends Migration
             $table->primary(['membership_id', 'division_id']);
             $table->index('division_id', 'idx_membership_divisions_div');
         });
+        }
 
         if (DB::getDriverName() === 'pgsql') {
             DB::statement('DROP POLICY IF EXISTS outlets_tenant_isolation_policy ON outlets;');
