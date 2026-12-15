@@ -29,7 +29,16 @@ class SecureTokenStorage implements TokenStorage {
   final FlutterSecureStorage _storage;
 
   SecureTokenStorage([FlutterSecureStorage? storage])
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ??
+          const FlutterSecureStorage(
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.first_unlock_this_device,
+            ),
+            webOptions: WebOptions(
+              dbName: 'sewaroeng_secure_vault',
+              publicKey: 'sewaroeng_v1',
+            ),
+          );
 
   @override
   Future<void> saveToken(String token) async {

@@ -21,8 +21,11 @@ use App\Services\Subscription\ManualSubscriptionBillingProvider;
 use App\Services\Subscription\SubscriptionBillingProviderInterface;
 use App\Services\WhatsApp\WhatsAppNotificationService;
 use App\Services\WhatsApp\WhatsAppProviderManager;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Sanctum\Sanctum;
 
@@ -61,6 +64,20 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Sanctum::usePersonalAccessTokenModel(PersonalAccessToken::class);
+
+        RateLimiter::for('api', function (Request $request) {
+            $key = $request->user()?->id ?: $request->ip();
+
+            return Limit::perMinute((int) env('API_RATE_LIMIT_PER_MINUTE', 180))->by($key);
+        });
+
+        RateLimiter::for('auth-register', function (Request $request) {
+            return Limit::perMinute(10)->by($request->ip());
+        });
+
+        RateLimiter::for('auth-login', function (Request $request) {
+            return Limit::perMinute(20)->by($request->ip());
+        });
 
         // Financial Journal Event Listeners (Phase 1G) & Loyalty Points (Phase 1K)
         Event::listen(PaymentSucceeded::class, function (PaymentSucceeded $event) {

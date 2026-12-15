@@ -1,0 +1,65 @@
+# ==============================================================================
+# SeWaroeng — Hybrid Rust (backend-v2) + Laravel (backend) Nginx Template
+# Public traffic hits Nginx -> Rust Axum (127.0.0.1:8080).
+# Laravel runs on internal loopback 127.0.0.1:8000 as LARAVEL_UPSTREAM_URL.
+# ==============================================================================
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${API_HOST};
+
+    client_max_body_size 16M;
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
+    location ^~ /.well-known/acme-challenge/ {
+        allow all;
+        root /var/www/html;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
+    access_log /var/log/nginx/${API_HOST}_access.log;
+    error_log /var/log/nginx/${API_HOST}_error.log warn;
+}
+
+# Internal Laravel upstream listener (loopback only — never exposed publicly)
+server {
+    listen 127.0.0.1:8000;
+    server_name localhost;
+
+    root ${APP_ROOT}/backend/public;
+    index index.php;
+
+    client_max_body_size 16M;
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_pass ${PHP_SOCKET};
+        fastcgi_index index.php;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_pass_request_headers on;
+        fastcgi_read_timeout 60s;
+    }
+}

@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import 'payment_models.dart';
 
+export 'pos_payment_service.dart';
+
 class PaymentGatewayService extends ChangeNotifier {
   final ApiClient apiClient;
 
@@ -33,7 +35,7 @@ class PaymentGatewayService extends ChangeNotifier {
     _setError(null);
 
     try {
-      final res = await apiClient.get('/platform/payment-providers');
+      final res = await apiClient.get('/api/v1/platform/payment-providers');
       if (res.isSuccess && res.data is List) {
         _platformProviders = (res.data as List)
             .map((item) =>
@@ -56,7 +58,7 @@ class PaymentGatewayService extends ChangeNotifier {
 
     try {
       final action = enable ? 'enable' : 'disable';
-      final res = await apiClient.post('/platform/payment-providers/$provider/$action');
+      final res = await apiClient.post('/api/v1/platform/payment-providers/$provider/$action');
 
       if (res.isSuccess) {
         await fetchPlatformProviders();
@@ -79,7 +81,7 @@ class PaymentGatewayService extends ChangeNotifier {
     _setError(null);
 
     try {
-      final res = await apiClient.get('/platform/tenants/$tenantId/payment-connections');
+      final res = await apiClient.get('/api/v1/platform/tenants/$tenantId/payment-connections');
       if (res.isSuccess && res.data is List) {
         _tenantConnections = (res.data as List)
             .map((item) =>
@@ -110,7 +112,7 @@ class PaymentGatewayService extends ChangeNotifier {
 
     try {
       final res = await apiClient.put(
-        '/platform/tenants/$tenantId/payment-connections/$provider',
+        '/api/v1/platform/tenants/$tenantId/payment-connections/$provider',
         body: {
           'environment': environment,
           'merchant_identifier': merchantIdentifier,
@@ -145,7 +147,7 @@ class PaymentGatewayService extends ChangeNotifier {
 
     try {
       final res = await apiClient.post(
-        '/platform/tenants/$tenantId/payment-connections/$provider/verify',
+        '/api/v1/platform/tenants/$tenantId/payment-connections/$provider/verify',
       );
 
       if (res.isSuccess && res.data is Map<String, dynamic>) {

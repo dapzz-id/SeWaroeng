@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/catalog/catalog_service.dart';
 import '../../core/catalog/product_model.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class ProductFormScreen extends StatefulWidget {
   final CatalogService catalogService;
@@ -280,12 +281,13 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     final outlets = widget.tenantService.outlets;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Text(
           widget.existingProduct != null ? 'Edit Produk' : 'Tambah Produk Baru',
         ),
-        backgroundColor: const Color(0xFF0F766E),
-        foregroundColor: Colors.white,
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
         actions: [
           TextButton.icon(
             onPressed: _isSaving ? null : _saveProduct,
@@ -295,15 +297,16 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                     height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: Colors.white,
+                      color: AppColors.emerald,
                     ),
                   )
-                : const Icon(Icons.check, color: Colors.white),
+                : const Icon(Icons.check_rounded, color: AppColors.emerald),
             label: const Text(
               'Simpan',
               style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
+                color: AppColors.emerald,
+                fontWeight: FontWeight.w800,
+                fontSize: 15,
               ),
             ),
           ),
@@ -418,21 +421,22 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                  color: AppColors.surfaceElevated,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderStrong),
                 ),
                 child: Column(
                   children: [
                     TextFormField(
                       controller: _standardPriceController,
                       keyboardType: TextInputType.number,
+                      style: const TextStyle(color: AppColors.textPrimary),
                       decoration: const InputDecoration(
                         labelText: 'Harga Jual Standar (Rp) *',
                         prefixText: 'Rp ',
                         border: OutlineInputBorder(),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: AppColors.surface,
                       ),
                       validator: (v) {
                         if (_variantMode == 'standard' &&
@@ -448,12 +452,13 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         Expanded(
                           child: TextFormField(
                             controller: _standardSkuController,
+                            style: const TextStyle(color: AppColors.textPrimary),
                             decoration: const InputDecoration(
                               labelText: 'SKU (Opsional)',
                               hintText: 'KODE-01',
                               border: OutlineInputBorder(),
                               filled: true,
-                              fillColor: Colors.white,
+                              fillColor: AppColors.surface,
                             ),
                           ),
                         ),
@@ -461,12 +466,13 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                         Expanded(
                           child: TextFormField(
                             controller: _standardBarcodeController,
+                            style: const TextStyle(color: AppColors.textPrimary),
                             decoration: const InputDecoration(
                               labelText: 'Barcode (Opsional)',
                               hintText: '899123...',
                               border: OutlineInputBorder(),
                               filled: true,
-                              fillColor: Colors.white,
+                              fillColor: AppColors.surface,
                             ),
                           ),
                         ),
@@ -509,8 +515,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                                         ? Icons.radio_button_checked
                                         : Icons.radio_button_unchecked,
                                     color: variant['is_default'] == true
-                                        ? const Color(0xFF0F766E)
-                                        : const Color(0xFF94A3B8),
+                                        ? AppColors.emerald
+                                        : AppColors.textMuted,
                                     size: 20,
                                   ),
                                   const SizedBox(width: 6),
@@ -696,11 +702,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0F766E),
+                backgroundColor: AppColors.emerald,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
             ),
@@ -714,9 +720,9 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     return Text(
       title,
       style: const TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.bold,
-        color: Color(0xFF0F766E),
+        fontSize: 16,
+        fontWeight: FontWeight.w800,
+        color: AppColors.emerald,
       ),
     );
   }

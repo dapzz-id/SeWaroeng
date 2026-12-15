@@ -8,7 +8,7 @@ class LoyaltyService {
 
   /// Fetch active loyalty program configuration.
   Future<LoyaltyProgramModel?> getProgram() async {
-    final response = await apiClient.get<Map<String, dynamic>>('/loyalty/program');
+    final response = await apiClient.get<Map<String, dynamic>>('/api/v1/loyalty/program');
     if (response.isSuccess && response.data != null) {
       return LoyaltyProgramModel.fromJson(response.data!);
     }
@@ -18,7 +18,7 @@ class LoyaltyService {
   /// Update loyalty program configuration.
   Future<bool> updateProgram(Map<String, dynamic> data) async {
     final response = await apiClient.put<Map<String, dynamic>>(
-      '/loyalty/program',
+      '/api/v1/loyalty/program',
       body: data,
     );
     return response.isSuccess;
@@ -26,7 +26,7 @@ class LoyaltyService {
 
   /// List tiers.
   Future<List<LoyaltyTierModel>> getTiers() async {
-    final response = await apiClient.get<List<dynamic>>('/loyalty/tiers');
+    final response = await apiClient.get<List<dynamic>>('/api/v1/loyalty/tiers');
     if (response.isSuccess && response.data != null) {
       return response.data!
           .map((item) => LoyaltyTierModel.fromJson(item as Map<String, dynamic>))
@@ -37,7 +37,7 @@ class LoyaltyService {
 
   /// List rewards.
   Future<List<LoyaltyRewardModel>> getRewards() async {
-    final response = await apiClient.get<List<dynamic>>('/loyalty/rewards');
+    final response = await apiClient.get<List<dynamic>>('/api/v1/loyalty/rewards');
     if (response.isSuccess && response.data != null) {
       return response.data!
           .map((item) => LoyaltyRewardModel.fromJson(item as Map<String, dynamic>))
@@ -49,7 +49,7 @@ class LoyaltyService {
   /// Get customer loyalty account overview.
   Future<CustomerLoyaltyAccountModel?> getCustomerAccount(String customerId) async {
     final response = await apiClient.get<Map<String, dynamic>>(
-      '/loyalty/customers/$customerId/account',
+      '/api/v1/loyalty/customers/$customerId/account',
     );
     if (response.isSuccess && response.data != null) {
       return CustomerLoyaltyAccountModel.fromJson(response.data!);
@@ -63,7 +63,7 @@ class LoyaltyService {
     int perPage = 20,
   }) async {
     final response = await apiClient.get<List<dynamic>>(
-      '/loyalty/customers/$customerId/ledger?per_page=$perPage',
+      '/api/v1/loyalty/customers/$customerId/ledger?per_page=$perPage',
     );
     if (response.isSuccess && response.data != null) {
       return response.data!
@@ -79,7 +79,7 @@ class LoyaltyService {
     String rewardId,
   ) async {
     final response = await apiClient.post<Map<String, dynamic>>(
-      '/loyalty/customers/$customerId/redeem',
+      '/api/v1/loyalty/customers/$customerId/redeem',
       body: {'reward_id': rewardId},
     );
     if (response.isSuccess && response.data != null) {
@@ -95,7 +95,7 @@ class LoyaltyService {
   }) async {
     final query = status != null ? '?status=$status' : '';
     final response = await apiClient.get<List<dynamic>>(
-      '/loyalty/customers/$customerId/vouchers$query',
+      '/api/v1/loyalty/customers/$customerId/vouchers$query',
     );
     if (response.isSuccess && response.data != null) {
       return response.data!
@@ -112,7 +112,7 @@ class LoyaltyService {
     String reason,
   ) async {
     final response = await apiClient.post<Map<String, dynamic>>(
-      '/loyalty/customers/$customerId/adjust',
+      '/api/v1/loyalty/customers/$customerId/adjust',
       body: {
         'points': points,
         'reason': reason,
@@ -135,7 +135,7 @@ class LoyaltyService {
       body['customer_id'] = customerId;
     }
     final response = await apiClient.post<Map<String, dynamic>>(
-      '/loyalty/vouchers/validate',
+      '/api/v1/loyalty/vouchers/validate',
       body: body,
     );
     if (response.isSuccess && response.data != null) {
@@ -147,7 +147,7 @@ class LoyaltyService {
   /// Audit balance reconciliation.
   Future<Map<String, dynamic>?> reconcileAccount(String accountId) async {
     final response = await apiClient.get<Map<String, dynamic>>(
-      '/loyalty/reconcile/$accountId',
+      '/api/v1/loyalty/reconcile/$accountId',
     );
     if (response.isSuccess && response.data != null) {
       return response.data!;

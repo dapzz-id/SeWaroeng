@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/inventory/inventory_models.dart';
 import '../../core/inventory/inventory_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class StockAdjustmentDialog extends StatefulWidget {
   final InventoryService inventoryService;
@@ -213,11 +214,11 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
 
                 // Current On Hand Card
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.grey.shade300),
+                    color: AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.borderStrong),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -225,14 +226,18 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
                       const Expanded(
                         child: Text(
                           'Stok Fisik Saat Ini:',
-                          style: TextStyle(fontWeight: FontWeight.w500),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
                       ),
                       Text(
                         '${_currentOnHand.toStringAsFixed(2)} ${_selectedItem?.baseUnit ?? ''}',
                         style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16.5,
+                          color: AppColors.emerald,
                         ),
                       ),
                     ],
@@ -337,11 +342,11 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
                 ElevatedButton(
                   onPressed: _isSubmitting ? null : _submit,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF6366F1),
+                    backgroundColor: AppColors.emerald,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                   child: _isSubmitting

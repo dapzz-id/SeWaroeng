@@ -38,6 +38,12 @@ class PosService extends ChangeNotifier {
   final List<PosCartItem> _cartItems = [];
   int _discountMinor = 0;
   int _taxMinor = 0;
+  bool _manualTaxOverride = false;
+  double _taxRatePercent = 0;
+  double _serviceChargePercent = 0;
+  String _orderChannel = 'dine_in'; // 'dine_in', 'takeaway', 'delivery'
+  String? _tableLabel;
+  String? _appliedVoucherCode;
   String? _cartNotes;
 
   // Status & Error
@@ -58,7 +64,11 @@ class PosService extends ChangeNotifier {
   String? get currentReferenceNumber => _currentReferenceNumber;
   List<PosCartItem> get cartItems => List.unmodifiable(_cartItems);
   int get discountMinor => _discountMinor;
-  int get taxMinor => _taxMinor;
+  double get taxRatePercent => _taxRatePercent;
+  double get serviceChargePercent => _serviceChargePercent;
+  String get orderChannel => _orderChannel;
+  String? get tableLabel => _tableLabel;
+  String? get appliedVoucherCode => _appliedVoucherCode;
   String? get cartNotes => _cartNotes;
 
   bool get isLoading => _isLoading;
@@ -69,6 +79,36 @@ class PosService extends ChangeNotifier {
 
   void setSelectedCustomer(CustomerModel? customer) {
     _selectedCustomer = customer;
+    notifyListeners();
+  }
+
+  void configureOutletRates({
+    double taxRatePercent = 0,
+    double serviceChargePercent = 0,
+  }) {
+    final normalizedTax = taxRatePercent < 0 ? 0.0 : taxRatePercent;
+    final normalizedService =
+        serviceChargePercent < 0 ? 0.0 : serviceChargePercent;
+    if (_taxRatePercent == normalizedTax &&
+        _serviceChargePercent == normalizedService) {
+      return;
+    }
+    _taxRatePercent = normalizedTax;
+    _serviceChargePercent = normalizedService;
+    notifyListeners();
+  }
+
+  void setOrderChannel(String channel) {
+    _orderChannel = channel;
+    if (channel != 'dine_in') {
+      _tableLabel = null;
+    }
+    notifyListeners();
+  }
+
+  void setTableLabel(String? label) {
+    final trimmed = label?.trim();
+    _tableLabel = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     notifyListeners();
   }
 
@@ -85,20 +125,77 @@ class PosService extends ChangeNotifier {
         final nameMatch = product.name.toLowerCase().contains(query);
         final descMatch =
             product.description?.toLowerCase().contains(query) ?? false;
-        return nameMatch || descMatch;
+        final skuMatch = product.variants
+            .any((v) => v.sku.toLowerCase().contains(query));
+        return nameMatch || descMatch || skuMatch;
       }
       return true;
     }).toList();
+  }
+
+  ({PosCatalogProduct product, PosCatalogVariant variant})? findVariantBySku(
+    String rawCode,
+  ) {
+    final code = rawCode.trim().toLowerCase();
+    if (code.isEmpty) return null;
+    for (final product in _products) {
+      for (final variant in product.variants) {
+        if (variant.sku.trim().toLowerCase() == code) {
+          return (product: product, variant: variant);
+        }
+      }
+    }
+    return null;
   }
 
   // Cart Calculations
   int get cartSubtotalMinor =>
       _cartItems.fold(0, (sum, item) => sum + item.subtotalMinor);
 
-  int get cartTotalMinor {
-    final sub = cartSubtotalMinor;
-    final afterDiscount = (sub - _discountMinor) > 0 ? (sub - _discountMinor) : 0;
-    return afterDiscount + _taxMinor;
+  int get afterDiscountMinor {
+    final after = cartSubtotalMinor - _discountMinor;
+    return after > 0 ? after : 0;
+  }
+
+  int get computedServiceChargeMinor {
+    if (_manualTaxOverride || _serviceChargePercent <= 0) return 0;
+    return (afterDiscountMinor * (_serviceChargePercent / 100.0)).round();
+  }
+
+  int get computedPb1TaxMinor {
+    if (_manualTaxOverride || _taxRatePercent <= 0) return 0;
+    final taxableBase = afterDiscountMinor + computedServiceChargeMinor;
+    return (taxableBase * (_taxRatePercent / 100.0)).round();
+  }
+
+  int get taxMinor => _manualTaxOverride
+      ? _taxMinor
+      : (computedServiceChargeMinor + computedPb1TaxMinor);
+
+  int get cartTotalMinor => afterDiscountMinor + taxMinor;
+
+  String? get effectiveNotes {
+    final tags = <String>[];
+    final channelLabel = switch (_orderChannel) {
+      'takeaway' => 'Takeaway',
+      'delivery' => 'Delivery',
+      _ => 'Dine-In',
+    };
+    if (_orderChannel != 'dine_in' || (_tableLabel != null && _tableLabel!.isNotEmpty)) {
+      if (_tableLabel != null && _tableLabel!.isNotEmpty) {
+        tags.add('[$channelLabel • $_tableLabel]');
+      } else {
+        tags.add('[$channelLabel]');
+      }
+    }
+    if (_appliedVoucherCode != null && _appliedVoucherCode!.isNotEmpty) {
+      tags.add('[Voucher: $_appliedVoucherCode]');
+    }
+    final userNotes = _cartNotes?.trim();
+    if (tags.isEmpty && (userNotes == null || userNotes.isEmpty)) return null;
+    if (tags.isEmpty) return userNotes;
+    if (userNotes == null || userNotes.isEmpty) return tags.join(' ');
+    return '${tags.join(' ')} $userNotes';
   }
 
   int get cartTotalItemCount =>
@@ -186,6 +283,18 @@ class PosService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setTax(int tax) {
+    _taxMinor = tax < 0 ? 0 : tax;
+    _manualTaxOverride = true;
+    notifyListeners();
+  }
+
+  void resetTaxToOutletRates() {
+    _manualTaxOverride = false;
+    _taxMinor = 0;
+    notifyListeners();
+  }
+
   void setCartNotes(String? notes) {
     _cartNotes = notes;
     notifyListeners();
@@ -197,6 +306,9 @@ class PosService extends ChangeNotifier {
     _currentReferenceNumber = null;
     _discountMinor = 0;
     _taxMinor = 0;
+    _manualTaxOverride = false;
+    _tableLabel = null;
+    _appliedVoucherCode = null;
     _cartNotes = null;
     _errorMessage = null;
     if (!keepCustomer) {
@@ -230,7 +342,7 @@ class PosService extends ChangeNotifier {
 
         if (syncService != null && outletId.isNotEmpty) {
           syncService!.saveCatalogSnapshot(
-            tenantId: '',
+            tenantId: apiClient.activeTenantId ?? '',
             outletId: outletId,
             products: _products,
             categories: _categories,
@@ -336,8 +448,8 @@ class PosService extends ChangeNotifier {
       final payload = <String, dynamic>{
         'outlet_id': outletId,
         'discount_minor': _discountMinor,
-        'tax_minor': _taxMinor,
-        'notes': _cartNotes,
+        'tax_minor': taxMinor,
+        'notes': effectiveNotes,
         if (_selectedCustomer != null) 'customer_id': _selectedCustomer!.id,
         'items': _cartItems.map((item) => item.toApiItem()).toList(),
       };
@@ -374,6 +486,190 @@ class PosService extends ChangeNotifier {
     }
   }
 
+  Future<List<PosSale>> fetchOpenDrafts({required String outletId}) async {
+    _setLoading(true);
+    _setError(null);
+    try {
+      final response = await apiClient.get<dynamic>(
+        '/api/v1/pos/sales?status=open&outlet_id=$outletId&per_page=30',
+      );
+      if (response.isSuccess && response.data != null) {
+        final data = response.data;
+        List<dynamic> list = [];
+        if (data is List) {
+          list = data;
+        } else if (data is Map && data['data'] is List) {
+          list = data['data'] as List;
+        }
+        return list
+            .whereType<Map<String, dynamic>>()
+            .map(PosSale.fromJson)
+            .where((s) => s.isOpen && (outletId.isEmpty || s.outletId == outletId))
+            .toList();
+      }
+      return [];
+    } catch (e) {
+      _setError(e.toString());
+      return [];
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  /// Hydrate an open draft/held [sale] (or newly converted QR table order) into active POS cart.
+  void loadOpenSaleIntoCart(PosSale sale) {
+    clearCart(keepCustomer: false);
+    _currentSaleId = sale.id;
+    _currentReferenceNumber = sale.referenceNumber;
+    _discountMinor = sale.discountMinor;
+    _cartNotes = sale.notes;
+    if (sale.taxMinor > 0 && _taxRatePercent == 0 && _serviceChargePercent == 0) {
+      _taxMinor = sale.taxMinor;
+      _manualTaxOverride = true;
+    }
+
+    for (final item in sale.items) {
+      PosCatalogProduct? matchedProduct;
+      PosCatalogVariant? matchedVariant;
+
+      for (final p in _products) {
+        for (final v in p.variants) {
+          if (v.id == item.productVariantId) {
+            matchedProduct = p;
+            matchedVariant = v;
+            break;
+          }
+        }
+        if (matchedVariant != null) break;
+      }
+
+      final priceUnit = item.unitPriceMinor;
+      final variant = matchedVariant ??
+          PosCatalogVariant(
+            id: item.productVariantId,
+            name: item.variantNameSnapshot.isEmpty
+                ? 'Default'
+                : item.variantNameSnapshot,
+            sku: '',
+            resolvedPrice: PosCatalogPrice(
+              priceId: item.priceId ?? '',
+              amount: priceUnit,
+              currency: 'IDR',
+            ),
+          );
+      final product = matchedProduct ??
+          PosCatalogProduct(
+            id: item.productVariantId,
+            name: item.productNameSnapshot.isEmpty
+                ? 'Item Pesanan'
+                : item.productNameSnapshot,
+            variants: [variant],
+            modifierGroups: const [],
+          );
+
+      final mods = item.modifiers
+          .where((m) => m.modifierId != null)
+          .map(
+            (m) => PosCatalogModifier(
+              id: m.modifierId!,
+              name: m.modifierNameSnapshot,
+              priceAdjustment: m.unitPriceAdjustmentMinor,
+            ),
+          )
+          .toList();
+
+      _cartItems.add(
+        PosCartItem(
+          id: _uuid.v7(),
+          product: product,
+          variant: variant,
+          quantity: item.quantity.round().clamp(1, 9999),
+          selectedModifiers: mods,
+          notes: item.notes,
+        ),
+      );
+    }
+    notifyListeners();
+  }
+
+  Future<bool> applyVoucherToOpenSale({
+    required String outletId,
+    required String voucherCode,
+  }) async {
+    final code = voucherCode.trim();
+    if (code.isEmpty) {
+      _setError('Masukkan kode voucher terlebih dahulu.');
+      return false;
+    }
+    if (_cartItems.isEmpty) {
+      _setError('Tambahkan item ke keranjang sebelum menggunakan voucher.');
+      return false;
+    }
+
+    _setLoading(true);
+    _setError(null);
+
+    try {
+      String saleId = _currentSaleId ?? '';
+      if (saleId.isEmpty) {
+        final saved = await saveOpenSale(outletId: outletId);
+        if (saved == null) return false;
+        saleId = saved.id;
+      }
+
+      final response = await apiClient.post<dynamic>(
+        '/api/v1/pos/sales/$saleId/apply-voucher',
+        idempotencyKey: _uuid.v7(),
+        body: {'voucher_code': code},
+      );
+
+      if (response.isSuccess && response.data != null) {
+        final sale = PosSale.fromJson(response.data as Map<String, dynamic>);
+        _discountMinor = sale.discountMinor;
+        _appliedVoucherCode = code;
+        notifyListeners();
+        return true;
+      }
+      _setError(response.message ?? 'Voucher tidak valid atau tidak memenuhi syarat.');
+      return false;
+    } catch (e) {
+      _setError(e.toString());
+      return false;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  Future<bool> removeVoucherFromOpenSale() async {
+    if (_currentSaleId == null) {
+      _appliedVoucherCode = null;
+      _discountMinor = 0;
+      notifyListeners();
+      return true;
+    }
+    _setLoading(true);
+    _setError(null);
+    try {
+      final response = await apiClient.post<dynamic>(
+        '/api/v1/pos/sales/$_currentSaleId/remove-voucher',
+        idempotencyKey: _uuid.v7(),
+      );
+      if (response.isSuccess) {
+        _appliedVoucherCode = null;
+        _discountMinor = 0;
+        notifyListeners();
+        return true;
+      }
+      _setError(response.message ?? 'Gagal melepas voucher.');
+      return false;
+    } catch (e) {
+      _setError(e.toString());
+      return false;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   Future<PosSale?> finalizeCurrentSale({required String outletId}) async {
     if (_cartItems.isEmpty) {
       _setError('Keranjang kosong.');
@@ -399,6 +695,10 @@ class PosService extends ChangeNotifier {
       final response = await apiClient.post<dynamic>(
         '/api/v1/pos/sales/$saleId/finalize',
         idempotencyKey: _uuid.v7(),
+        body: {
+          'discount_minor': _discountMinor,
+          'tax_minor': taxMinor,
+        },
       );
 
       if (response.isSuccess && response.data != null) {
@@ -481,12 +781,12 @@ class PosService extends ChangeNotifier {
         items: List.from(_cartItems),
         subtotalMinor: subtotal,
         discountMinor: _discountMinor,
-        taxMinor: _taxMinor,
+        taxMinor: taxMinor,
         totalMinor: total,
         paymentMethod: normalizedMethod,
         cashReceivedMinor: cashReceivedMinor ?? total,
         cashChangeMinor: change > 0 ? change : 0,
-        notes: _cartNotes,
+        notes: effectiveNotes,
       );
 
       _sales.insert(0, offlineSale);

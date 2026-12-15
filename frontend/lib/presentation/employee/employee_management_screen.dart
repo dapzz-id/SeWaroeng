@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/employee/employee_models.dart';
 import '../../core/employee/employee_service.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class EmployeeManagementScreen extends StatefulWidget {
   final EmployeeService employeeService;
@@ -58,6 +59,7 @@ class _EmployeeManagementScreenState extends State<EmployeeManagementScreen> {
     final employees = service.employees;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Manajemen Karyawan'),
         actions: [

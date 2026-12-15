@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/customer/customer_models.dart';
 import '../../core/customer/customer_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class CustomerListScreen extends StatefulWidget {
   final CustomerService customerService;
@@ -42,6 +43,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
     final customers = service.customers;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Customer CRM & 360'),
         actions: [
@@ -415,9 +417,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
+                        color: AppColors.surfaceElevated,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.shade200),
+                        border: Border.all(color: AppColors.border),
                       ),
                       child: Column(
                         children: [
@@ -474,9 +476,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         padding: const EdgeInsets.all(16),
                         width: double.infinity,
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade50,
+                          color: AppColors.surfaceElevated,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.grey.shade200),
+                          border: Border.all(color: AppColors.border),
                         ),
                         child: const Text(
                           'Belum ada riwayat transaksi yang tercatat.',
@@ -498,9 +500,9 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                           return Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: AppColors.surface,
                               borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.grey.shade200),
+                              border: Border.all(color: AppColors.border),
                             ),
                             child: Row(
                               children: [

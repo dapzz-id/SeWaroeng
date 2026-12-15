@@ -61,6 +61,11 @@ class Tenant extends Model
         return $this->hasMany(UserTenantMembership::class, 'tenant_id');
     }
 
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(Subscription::class, 'tenant_id');
+    }
+
     public function users(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'user_tenant_memberships', 'tenant_id', 'user_id')

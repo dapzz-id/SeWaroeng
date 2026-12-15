@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/table/table_models.dart';
 import '../../core/table/table_service.dart';
+import '../../core/theme/app_theme.dart';
 import 'floor_plan_canvas.dart';
 
 class FloorPlanEditorScreen extends StatefulWidget {
@@ -171,7 +172,7 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         builder: (ctx, setModalState) => AlertDialog(
           title: const Row(
             children: [
-              Icon(Icons.border_vertical, color: Colors.amber),
+              Icon(Icons.border_vertical, color: AppColors.amber),
               SizedBox(width: 8),
               Text('Atur Garis Pembatas (Dinding)'),
             ],
@@ -183,8 +184,8 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  '💡 Tips: Anda dapat menggeser posisi seluruh garis lewat tombol tengah, atau menarik bulatan ujung untuk mengubah panjang & sudutnya.',
-                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                  'Tips: Anda dapat menggeser posisi seluruh garis lewat tombol tengah, atau menarik bulatan ujung untuk mengubah panjang & sudutnya.',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
                 Text('Ketebalan Garis: ${thickness.toInt()} px'),
@@ -483,74 +484,91 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
         children: [
           // Toolbar: Controls & Tools & Sensitivity Switcher
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: const Color(0xFF1E293B),
-            child: Row(
-              children: [
-                const Icon(Icons.touch_app_outlined, size: 20, color: Colors.amber),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Geser meja / garis pembatas untuk tata letak. Tarik bulatan ujung garis untuk ubah panjang & sudut.',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: const BoxDecoration(
+              color: AppColors.surface,
+              border: Border(bottom: BorderSide(color: AppColors.border)),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.touch_app_outlined,
+                    size: 20,
+                    color: AppColors.emerald,
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Geser meja / garis pembatas untuk menata letak denah.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
 
-                // Sensitivity Controller Dropdown
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFF475569)),
+                  // Sensitivity Controller Dropdown
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.borderStrong),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.speed, size: 16, color: AppColors.sky),
+                        const SizedBox(width: 6),
+                        DropdownButton<double>(
+                          value: _dragSensitivity,
+                          underline: const SizedBox.shrink(),
+                          dropdownColor: AppColors.surface,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 1.0, child: Text('Sensitivitas: 1.0x (Halus)')),
+                            DropdownMenuItem(value: 1.5, child: Text('Sensitivitas: 1.5x (Normal)')),
+                            DropdownMenuItem(value: 1.8, child: Text('Sensitivitas: 1.8x (Cepat)')),
+                            DropdownMenuItem(value: 2.5, child: Text('Sensitivitas: 2.5x (Sangat Cepat)')),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() => _dragSensitivity = val);
+                            }
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.speed, size: 16, color: Colors.cyanAccent),
-                      const SizedBox(width: 6),
-                      DropdownButton<double>(
-                        value: _dragSensitivity,
-                        underline: const SizedBox.shrink(),
-                        dropdownColor: const Color(0xFF1E293B),
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
-                        items: const [
-                          DropdownMenuItem(value: 1.0, child: Text('Sensitivitas: 1.0x (Halus)')),
-                          DropdownMenuItem(value: 1.5, child: Text('Sensitivitas: 1.5x (Normal)')),
-                          DropdownMenuItem(value: 1.8, child: Text('Sensitivitas: 1.8x (Cepat)')),
-                          DropdownMenuItem(value: 2.5, child: Text('Sensitivitas: 2.5x (Sangat Cepat)')),
-                        ],
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _dragSensitivity = val);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
+                  const SizedBox(width: 12),
 
-                OutlinedButton.icon(
-                  onPressed: _showAddTextDialog,
-                  icon: const Icon(Icons.title, size: 16),
-                  label: const Text('Tambah Teks'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Color(0xFF475569)),
+                  OutlinedButton.icon(
+                    onPressed: _showAddTextDialog,
+                    icon: const Icon(Icons.title, size: 17),
+                    label: const Text('Tambah Teks'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      side: const BorderSide(color: AppColors.borderStrong),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _showAddWallDialog,
-                  icon: const Icon(Icons.border_vertical, size: 16),
-                  label: const Text('Tambah Pembatas'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Color(0xFF475569)),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _showAddWallDialog,
+                    icon: const Icon(Icons.border_vertical, size: 17),
+                    label: const Text('Tambah Pembatas'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textPrimary,
+                      side: const BorderSide(color: AppColors.borderStrong),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
 

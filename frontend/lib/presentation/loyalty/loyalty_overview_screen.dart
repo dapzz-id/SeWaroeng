@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/loyalty/loyalty_models.dart';
 import '../../core/loyalty/loyalty_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class LoyaltyOverviewScreen extends StatefulWidget {
   final LoyaltyService loyaltyService;
@@ -129,7 +130,7 @@ class _LoyaltyOverviewScreenState extends State<LoyaltyOverviewScreen>
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1B5E20),
+              backgroundColor: AppColors.emerald,
               foregroundColor: Colors.white,
             ),
             child: const Text('Tukarkan'),
@@ -261,6 +262,7 @@ class _LoyaltyOverviewScreenState extends State<LoyaltyOverviewScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Text(widget.customerName != null
             ? 'Loyalitas: ${widget.customerName}'
@@ -319,18 +321,19 @@ class _LoyaltyOverviewScreenState extends State<LoyaltyOverviewScreen>
       children: [
         // Loyalty Card Widget
         Card(
-          elevation: 3,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          color: const Color(0xFF0F2027),
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          color: AppColors.emerald,
           child: Container(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(22),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(20),
               gradient: const LinearGradient(
-                colors: [Color(0xFF2C5364), Color(0xFF203A43), Color(0xFF0F2027)],
+                colors: [Color(0xFF064E3B), AppColors.emerald, Color(0xFF0F766E)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
+              boxShadow: AppCardShadows.elevated,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -556,11 +559,11 @@ class _LoyaltyOverviewScreenState extends State<LoyaltyOverviewScreen>
                     ElevatedButton(
                       onPressed: canRedeem ? () => _redeemReward(reward) : null,
                       style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        backgroundColor: const Color(0xFF2E7D32),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        backgroundColor: AppColors.emerald,
                         foregroundColor: Colors.white,
                       ),
-                      child: const Text('Tukar', style: TextStyle(fontSize: 12)),
+                      child: const Text('Tukar', style: TextStyle(fontSize: 13)),
                     ),
                   ],
                 ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/purchasing/purchasing_models.dart';
 import '../../core/purchasing/purchasing_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class ReceiveGoodsScreen extends StatefulWidget {
   final PurchaseOrderModel purchaseOrder;
@@ -26,7 +27,6 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
   void initState() {
     super.initState();
     for (final item in widget.purchaseOrder.items) {
-      // By default pre-fill with remaining quantity
       _quantityControllers[item.id] = TextEditingController(
         text: item.remainingQuantity > 0
             ? item.remainingQuantity.toString()
@@ -71,7 +71,7 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Periksa kembali input penerimaan barang'),
-          backgroundColor: Colors.red,
+          backgroundColor: AppColors.rose,
         ),
       );
       return;
@@ -97,14 +97,13 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Masukkan minimal satu barang yang diterima'),
-            backgroundColor: Colors.orange,
+            backgroundColor: AppColors.amber,
           ),
         );
         setState(() => _isSubmitting = false);
         return;
       }
 
-      // Step 1: Create Goods Receipt (draft)
       final grn = await widget.purchasingService.createPurchaseReceipt(
         purchaseOrderId: widget.purchaseOrder.id,
         destinationLocationId: widget.purchaseOrder.destinationLocationId,
@@ -122,7 +121,7 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
                 widget.purchasingService.errorMessage ??
                     'Gagal membuat bukti penerimaan',
               ),
-              backgroundColor: Colors.red,
+              backgroundColor: AppColors.rose,
             ),
           );
         }
@@ -130,7 +129,6 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
         return;
       }
 
-      // Step 2: Post Goods Receipt atomically into Inventory Ledger
       final postedGrn = await widget.purchasingService.postPurchaseReceipt(
         grn.id,
       );
@@ -142,7 +140,7 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
               content: Text(
                 'Penerimaan ${postedGrn.referenceNumber} berhasil dibukukan ke stok inventory!',
               ),
-              backgroundColor: Colors.green,
+              backgroundColor: AppColors.emerald,
             ),
           );
           Navigator.of(context).pop(true);
@@ -153,7 +151,7 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
                 widget.purchasingService.errorMessage ??
                     'Gagal membukukan penerimaan ke stok',
               ),
-              backgroundColor: Colors.red,
+              backgroundColor: AppColors.rose,
             ),
           );
         }
@@ -170,173 +168,164 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
     final po = widget.purchaseOrder;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Text(
           'Terima Barang - ${po.referenceNumber}',
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // PO Summary Banner
-            Card(
-              color: const Color(0xFF1E293B),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: const BorderSide(color: Color(0xFF334155)),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AppColors.border),
+                boxShadow: AppCardShadows.soft,
               ),
-              child: Padding(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Supplier: ${po.supplier?.name ?? po.supplierId}',
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16.5,
+                          ),
+                        ),
+                      ),
+                      AppStatusBadge(
+                        label: 'Status PO: ${po.status.toUpperCase()}',
+                        color: AppColors.sky,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Lokasi Tujuan Penerimaan: ${po.destinationLocationName ?? po.destinationLocationId}',
+                    style: const TextStyle(
+                      color: AppColors.emerald,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            const Text(
+              'Item Pesanan & Kuantitas Diterima',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            ...po.items.map((item) {
+              final errorText = _quantityErrors[item.id];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: errorText != null ? AppColors.rose : AppColors.border,
+                    width: errorText != null ? 1.5 : 1,
+                  ),
+                  boxShadow: AppCardShadows.soft,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'Supplier: ${po.supplier?.name ?? po.supplierId}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                        Expanded(
+                          child: Text(
+                            item.inventoryItemName ??
+                                'Item (${item.inventoryItemId})',
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.blue.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            'Status PO: ${po.status.toUpperCase()}',
-                            style: const TextStyle(
-                              color: Colors.blue,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
+                        Text(
+                          item.formattedUnitCost,
+                          style: const TextStyle(
+                            color: AppColors.emerald,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14.5,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Lokasi Tujuan Penerimaan: ${po.destinationLocationName ?? po.destinationLocationId}',
-                      style: const TextStyle(
-                        color: Color(0xFF38BDF8),
-                        fontSize: 14,
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        _buildStatBox(
+                          'Dipesan',
+                          item.orderedQuantity.toString(),
+                          AppColors.sky,
+                        ),
+                        const SizedBox(width: 8),
+                        _buildStatBox(
+                          'Sudah Diterima',
+                          item.receivedQuantity.toString(),
+                          AppColors.emerald,
+                        ),
+                        const SizedBox(width: 8),
+                        _buildStatBox(
+                          'Sisa Pesanan',
+                          item.remainingQuantity.toString(),
+                          AppColors.amber,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      key: Key('received_qty_field_${item.id}'),
+                      controller: _quantityControllers[item.id],
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
                       ),
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                      decoration: InputDecoration(
+                        labelText:
+                            'Jumlah Diterima Saat Ini (${item.baseUnit ?? "unit"}) *',
+                        errorText: errorText,
+                        filled: true,
+                        fillColor: AppColors.surfaceElevated,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onChanged: (_) => _validateQuantities(),
                     ),
                   ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            const Text(
-              'Item Pesanan & Kuantitas Diterima',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 8),
-
-            ...po.items.map((item) {
-              final errorText = _quantityErrors[item.id];
-              return Card(
-                color: const Color(0xFF1E293B),
-                margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(
-                    color: errorText != null
-                        ? Colors.red
-                        : const Color(0xFF334155),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.inventoryItemName ??
-                                  'Item (${item.inventoryItemId})',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            item.formattedUnitCost,
-                            style: const TextStyle(
-                              color: Color(0xFF38BDF8),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          _buildStatBox(
-                            'Dipesan',
-                            item.orderedQuantity.toString(),
-                            Colors.blue,
-                          ),
-                          const SizedBox(width: 8),
-                          _buildStatBox(
-                            'Sudah Diterima',
-                            item.receivedQuantity.toString(),
-                            Colors.green,
-                          ),
-                          const SizedBox(width: 8),
-                          _buildStatBox(
-                            'Sisa Pesanan',
-                            item.remainingQuantity.toString(),
-                            Colors.orange,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        key: Key('received_qty_field_${item.id}'),
-                        controller: _quantityControllers[item.id],
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        style: const TextStyle(color: Colors.white),
-                        decoration: InputDecoration(
-                          labelText:
-                              'Jumlah Diterima Saat Ini (${item.baseUnit ?? "unit"}) *',
-                          labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                          errorText: errorText,
-                          filled: true,
-                          fillColor: const Color(0xFF0F172A),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                        onChanged: (_) => _validateQuantities(),
-                      ),
-                    ],
-                  ),
                 ),
               );
             }),
@@ -345,40 +334,35 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
             TextField(
               controller: _notesController,
               maxLines: 2,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
+              decoration: const InputDecoration(
                 labelText: 'Catatan Penerimaan / Surat Jalan (Opsional)',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                filled: true,
-                fillColor: const Color(0xFF1E293B),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide.none,
-                ),
               ),
             ),
             const SizedBox(height: 24),
 
-            ElevatedButton(
-              key: const Key('confirm_receive_goods_button'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF059669),
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+            SizedBox(
+              height: 54,
+              child: ElevatedButton(
+                key: const Key('confirm_receive_goods_button'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.emerald,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
-              ),
-              onPressed: _isSubmitting ? null : _submitAndPostReceipt,
-              child: _isSubmitting
-                  ? const CircularProgressIndicator(color: Colors.white)
-                  : const Text(
-                      'Bukukan Penerimaan Barang (GRN)',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                onPressed: _isSubmitting ? null : _submitAndPostReceipt,
+                child: _isSubmitting
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text(
+                        'Bukukan Penerimaan Barang (GRN)',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
+              ),
             ),
           ],
         ),
@@ -389,22 +373,29 @@ class _ReceiveGoodsScreenState extends State<ReceiveGoodsScreen> {
   Widget _buildStatBox(String label, String value, Color color) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(color: color.withValues(alpha: 0.3)),
         ),
         child: Column(
           children: [
-            Text(label, style: TextStyle(color: color, fontSize: 11)),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             const SizedBox(height: 2),
             Text(
               value,
               style: TextStyle(
                 color: color,
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
               ),
             ),
           ],

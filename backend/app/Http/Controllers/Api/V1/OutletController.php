@@ -60,6 +60,7 @@ class OutletController extends Controller
                 'timezone' => $outlet->timezone,
                 'effective_timezone' => $outlet->effectiveTimezone(),
                 'operating_hours' => $outlet->operating_hours,
+                'settings' => $outlet->settings,
             ];
         });
 
@@ -231,6 +232,7 @@ class OutletController extends Controller
                 'timezone' => $outlet->timezone,
                 'effective_timezone' => $outlet->effectiveTimezone(),
                 'operating_hours' => $outlet->operating_hours,
+                'settings' => $outlet->settings,
             ],
             message: 'Outlet created successfully.',
             status: 201
@@ -304,6 +306,11 @@ class OutletController extends Controller
         ];
         $updateData = array_intersect_key($validated, array_flip($allowedFields));
 
+        // Preserve existing nested outlet settings (e.g., floor_plan) when updating F&B preferences
+        if (isset($updateData['settings']) && is_array($updateData['settings'])) {
+            $updateData['settings'] = array_merge($outlet->settings ?? [], $updateData['settings']);
+        }
+
         $before = array_intersect_key($outlet->toArray(), $updateData);
         $outlet->update($updateData);
         $after = array_intersect_key($outlet->fresh()->toArray(), $updateData);
@@ -345,6 +352,7 @@ class OutletController extends Controller
                 'timezone' => $outlet->timezone,
                 'effective_timezone' => $outlet->effectiveTimezone(),
                 'operating_hours' => $outlet->operating_hours,
+                'settings' => $outlet->settings,
             ],
             message: 'Outlet updated successfully.'
         );

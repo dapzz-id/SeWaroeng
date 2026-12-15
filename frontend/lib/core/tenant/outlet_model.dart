@@ -41,6 +41,14 @@ class OutletModel {
   bool get isActive => status == 'active';
   String? get phone => phoneNumber;
 
+  double get taxRatePercent =>
+      (settings?['tax_rate_percent'] as num?)?.toDouble() ?? 0.0;
+  double get serviceChargePercent =>
+      (settings?['service_charge_percent'] as num?)?.toDouble() ?? 0.0;
+  String? get printerIp => settings?['printer_ip'] as String?;
+  int get printerPort => (settings?['printer_port'] as num?)?.toInt() ?? 9100;
+  String? get receiptFooter => settings?['receipt_footer'] as String?;
+
   factory OutletModel.fromJson(Map<String, dynamic> json) {
     return OutletModel(
       id: json['id'] as String,

@@ -77,4 +77,36 @@ class UserTenantMembership extends Model
             $q->where('slug', $permissionSlug);
         })->exists();
     }
+
+    /**
+     * Resolve effective permission slugs for client UI gating (owner returns ['*']).
+     *
+     * @return array<int, string>
+     */
+    public function resolveEffectivePermissions(): array
+    {
+        $this->loadMissing('role.permissions');
+
+        if ($this->role && $this->role->slug === 'owner') {
+            return ['*'];
+        }
+
+        $permissions = $this->role?->permissions
+            ? $this->role->permissions->pluck('slug')->all()
+            : [];
+
+        $effective = array_fill_keys($permissions, true);
+
+        if (is_array($this->custom_permissions)) {
+            foreach ($this->custom_permissions as $slug => $allowed) {
+                if ($allowed) {
+                    $effective[(string) $slug] = true;
+                } else {
+                    unset($effective[(string) $slug]);
+                }
+            }
+        }
+
+        return array_values(array_keys($effective));
+    }
 }

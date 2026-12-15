@@ -20,6 +20,8 @@ class AuthController extends Controller
 
     private const DECAY_SECONDS = 60;
 
+    private static ?string $dummyArgonHash = null;
+
     /**
      * User registration endpoint.
      */
@@ -33,6 +35,7 @@ class AuthController extends Controller
                 'required',
                 'string',
                 'min:8',
+                'max:128',
                 'regex:/[a-z]/',
                 'regex:/[A-Z]/',
                 'regex:/[0-9]/',
@@ -107,6 +110,7 @@ class AuthController extends Controller
                     'email' => $user->email,
                     'phone_number' => $user->phone_number,
                     'is_active' => $user->is_active,
+                    'is_superadmin' => $user->isSuperadmin(),
                 ],
                 'session' => [
                     'id' => $tokenModel->id,
@@ -130,8 +134,8 @@ class AuthController extends Controller
         $request->validate([
             'email' => 'nullable|string',
             'phone_number' => 'nullable|string',
-            'identity' => 'nullable|string',
-            'password' => 'required|string',
+            'identity' => 'nullable|string|max:254',
+            'password' => 'required|string|max:128',
             'device_name' => 'nullable|string|max:100',
             'device_id' => 'nullable|string|max:64',
             'platform' => 'nullable|string|max:30',
@@ -169,8 +173,25 @@ class AuthController extends Controller
             $user = User::where('phone_number', $normalizedPhone)->first();
         }
 
+        // Verify password strictly against active Argon2id driver, with explicit one-time
+        // compatibility path for legacy bcrypt hashes so existing users upgrade seamlessly.
+        // Run a dummy verification when no user is found to neutralize timing side-channels (OWASP A07).
+        $passwordValid = false;
+        if ($user) {
+            $isLegacyBcrypt = str_starts_with((string) $user->password, '$2y$')
+                || str_starts_with((string) $user->password, '$2b$')
+                || str_starts_with((string) $user->password, '$2a$');
+
+            $passwordValid = $isLegacyBcrypt
+                ? Hash::driver('bcrypt')->check($request->password, $user->password)
+                : Hash::check($request->password, $user->password);
+        } else {
+            self::$dummyArgonHash ??= Hash::make('sewaroeng-constant-time-guard');
+            Hash::check($request->password, self::$dummyArgonHash);
+        }
+
         // Generic authentication failure to prevent account enumeration
-        if (! $user || ! Hash::check($request->password, $user->password)) {
+        if (! $user || ! $passwordValid) {
             RateLimiter::hit($rateLimitKey, self::DECAY_SECONDS);
 
             AuditLog::create([
@@ -205,6 +226,11 @@ class AuthController extends Controller
 
         // Authentication succeeded: clear rate limiter
         RateLimiter::clear($rateLimitKey);
+
+        // Transparently upgrade legacy hashes (e.g., bcrypt) to Argon2id on successful login
+        if (Hash::needsRehash($user->password)) {
+            $user->forceFill(['password' => Hash::make($request->password)])->save();
+        }
 
         $deviceName = $request->input('device_name', 'Default Device');
         $token = $user->createToken(name: $deviceName, abilities: ['*']);
@@ -241,6 +267,7 @@ class AuthController extends Controller
                     'email' => $user->email,
                     'phone_number' => $user->phone_number,
                     'is_active' => $user->is_active,
+                    'is_superadmin' => $user->isSuperadmin(),
                 ],
                 'session' => [
                     'id' => $tokenModel->id,
@@ -307,6 +334,7 @@ class AuthController extends Controller
                     'email' => $user->email,
                     'phone_number' => $user->phone_number,
                     'is_active' => $user->is_active,
+                    'is_superadmin' => $user->isSuperadmin(),
                 ],
                 'session' => $currentToken ? [
                     'id' => $currentToken->id,

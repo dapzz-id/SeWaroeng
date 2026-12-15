@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/inventory/inventory_models.dart';
 import '../../core/inventory/inventory_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class InventoryMovementHistoryScreen extends StatefulWidget {
   final InventoryService inventoryService;
@@ -72,6 +73,7 @@ class _InventoryMovementHistoryScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Text(
           widget.item != null

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/catalog/catalog_service.dart';
 import '../../core/catalog/product_model.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 import 'category_management_sheet.dart';
 import 'modifier_management_sheet.dart';
 import 'product_form_screen.dart';
@@ -83,42 +84,52 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
               'Katalog Produk',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+                color: AppColors.textPrimary,
+              ),
             ),
             Text(
               widget.tenantService.activeTenant?.name ?? 'SeWaroeng Merchant',
-              style: const TextStyle(fontSize: 12, color: Colors.white70),
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textSecondary,
+              ),
             ),
           ],
         ),
-        backgroundColor: const Color(0xFF0F766E),
-        foregroundColor: Colors.white,
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
         actions: [
           IconButton(
             tooltip: 'Kelola Kategori',
-            icon: const Icon(Icons.category_outlined),
+            icon: const Icon(Icons.category_outlined, color: AppColors.emerald),
             onPressed: _openCategoryManagement,
           ),
           IconButton(
             tooltip: 'Kelola Modifier',
-            icon: const Icon(Icons.tune),
+            icon: const Icon(Icons.tune_rounded, color: AppColors.emerald),
             onPressed: _openModifierManagement,
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openProductForm(),
-        backgroundColor: const Color(0xFF0F766E),
+        backgroundColor: AppColors.emerald,
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text('Tambah Produk'),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text(
+          'Tambah Produk',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
       ),
       body: AnimatedBuilder(
         animation: Listenable.merge([
@@ -241,14 +252,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             ChoiceChip(
                               label: const Text('Semua'),
                               selected: service.selectedCategoryId == null,
-                              selectedColor: const Color(0xFFCCFBF1),
+                              selectedColor: AppColors.emeraldSoft,
                               labelStyle: TextStyle(
                                 color: service.selectedCategoryId == null
-                                    ? const Color(0xFF0F766E)
-                                    : const Color(0xFF475569),
+                                    ? AppColors.emerald
+                                    : AppColors.textSecondary,
                                 fontWeight: service.selectedCategoryId == null
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
                               ),
                               onSelected: (_) =>
                                   service.setCategoryFilter(null),
@@ -262,14 +273,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                 child: ChoiceChip(
                                   label: Text(c.name),
                                   selected: isSelected,
-                                  selectedColor: const Color(0xFFCCFBF1),
+                                  selectedColor: AppColors.emeraldSoft,
                                   labelStyle: TextStyle(
                                     color: isSelected
-                                        ? const Color(0xFF0F766E)
-                                        : const Color(0xFF475569),
+                                        ? AppColors.emerald
+                                        : AppColors.textSecondary,
                                     fontWeight: isSelected
-                                        ? FontWeight.bold
-                                        : FontWeight.normal,
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
                                   ),
                                   onSelected: (_) => service.setCategoryFilter(
                                     isSelected ? null : c.id,
@@ -365,15 +376,15 @@ class _CatalogScreenState extends State<CatalogScreen> {
           const Text(
             'Belum ada produk di katalog',
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF334155),
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
             ),
           ),
           const SizedBox(height: 8),
           const Text(
             'Mulai dengan menambahkan produk pertama Anda.',
-            style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
           ),
           const SizedBox(height: 16),
           ElevatedButton.icon(
@@ -381,7 +392,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
             icon: const Icon(Icons.add),
             label: const Text('Tambah Produk'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0F766E),
+              backgroundColor: AppColors.emerald,
               foregroundColor: Colors.white,
             ),
           ),
@@ -394,33 +405,34 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final variantCount = product.variants.length;
     final isAvailable = product.isAvailable;
 
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFE2E8F0)),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+        boxShadow: AppCardShadows.soft,
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         onTap: () => _openProductForm(product),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Product Image or Icon placeholder
               Container(
-                width: 52,
-                height: 52,
+                width: 54,
+                height: 54,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
+                  color: AppColors.emeraldSoft,
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(
                   Icons.fastfood_outlined,
-                  color: Color(0xFF0F766E),
-                  size: 26,
+                  color: AppColors.emerald,
+                  size: 28,
                 ),
               ),
               const SizedBox(width: 14),
@@ -436,38 +448,20 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           child: Text(
                             product.name,
                             style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF1E293B),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
                             ),
                           ),
                         ),
                         // Availability Tag
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isAvailable
-                                ? const Color(0xFFDCFCE7)
-                                : const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            isAvailable ? 'Tersedia' : 'Nonaktif',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: isAvailable
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFFB45309),
-                            ),
-                          ),
+                        AppStatusBadge(
+                          label: isAvailable ? 'Tersedia' : 'Nonaktif',
+                          color: isAvailable ? AppColors.emerald : AppColors.amber,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
 
                     // Badges: Category & Variant Count
                     Row(
@@ -475,42 +469,43 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         if (product.category != null) ...[
                           Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
+                              horizontal: 8,
+                              vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFE0F2FE),
-                              borderRadius: BorderRadius.circular(4),
+                              color: AppColors.skySoft,
+                              borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
                               product.category!.name,
                               style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF0369A1),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.sky,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                         ],
                         Text(
                           variantCount > 1
                               ? '$variantCount Varian'
                               : '1 Varian',
                           style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF64748B),
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
                           ),
                         ),
                         if (product.displaySku != null) ...[
                           const Text(
                             ' • ',
-                            style: TextStyle(color: Color(0xFF94A3B8)),
+                            style: TextStyle(color: AppColors.textMuted),
                           ),
                           Text(
                             product.displaySku!,
                             style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF64748B),
+                              fontSize: 13,
+                              color: AppColors.textSecondary,
                             ),
                           ),
                         ],
@@ -523,9 +518,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     Text(
                       product.formattedPrice,
                       style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0F766E),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.emerald,
                       ),
                     ),
                   ],

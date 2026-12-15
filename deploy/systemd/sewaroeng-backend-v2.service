@@ -1,0 +1,36 @@
+[Unit]
+Description=SeWaroeng Rust backend-v2 API Server (Axum + PostgreSQL)
+After=network.target postgresql.service
+Wants=postgresql.service
+Documentation=https://github.com/dapzz-id/SeWaroeng
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/sewaroeng/backend-v2
+EnvironmentFile=/var/www/sewaroeng/backend-v2/.env
+
+ExecStart=/var/www/sewaroeng/backend-v2/target/release/sewaroeng-backend-v2
+
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+KillMode=mixed
+KillSignal=SIGTERM
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/www/sewaroeng/backend-v2
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sewaroeng-backend-v2
+
+[Install]
+WantedBy=multi-user.target

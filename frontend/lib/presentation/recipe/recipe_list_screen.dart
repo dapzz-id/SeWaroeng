@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/recipe/recipe_models.dart';
 import '../../core/recipe/recipe_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class RecipeListScreen extends StatefulWidget {
   final RecipeService recipeService;
@@ -42,6 +43,7 @@ class _RecipeListScreenState extends State<RecipeListScreen> {
     final recipes = service.recipes;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Resep, BOM & HPP'),
         actions: [
@@ -167,18 +169,25 @@ class _RecipeListScreenState extends State<RecipeListScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: recipe.status == 'active' ? Colors.green.shade50 : Colors.grey.shade100,
+                    color: (recipe.status == 'active'
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFF64748B))
+                        .withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: recipe.status == 'active' ? Colors.green : Colors.grey,
+                      color: recipe.status == 'active'
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFF64748B),
                     ),
                   ),
                   child: Text(
                     recipe.status == 'active' ? 'Aktif' : 'Arsip',
                     style: TextStyle(
-                      color: recipe.status == 'active' ? Colors.green.shade800 : Colors.grey.shade800,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
+                      color: recipe.status == 'active'
+                          ? AppColors.emerald
+                          : AppColors.textSecondary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),

@@ -13,3 +13,17 @@ Thumbs.db
 # Redis
 dump.rdb
 *.rdb
+
+# Local agent/tooling metadata
+.agents/
+backend/.agents/
+backend/boost.json
+backend/AGENTS.md
+
+# Rust backend-v2 build artifacts
+backend-v2/target/
+backend-v2/.env
+
+# Flutter build artifacts
+frontend/android/build/
+frontend/android/.gradle/

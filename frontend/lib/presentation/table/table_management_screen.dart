@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/table/table_models.dart';
 import '../../core/table/table_service.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
 import 'floor_plan_editor_screen.dart';
 
@@ -56,6 +57,7 @@ class _TableManagementScreenState extends State<TableManagementScreen> {
     final outlets = widget.tenantService.outlets;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Manajemen Meja & Dine-In'),
         actions: [

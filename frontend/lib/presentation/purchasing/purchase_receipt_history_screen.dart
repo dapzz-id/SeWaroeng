@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/purchasing/purchasing_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class PurchaseReceiptHistoryScreen extends StatefulWidget {
   final PurchasingService purchasingService;
@@ -27,16 +28,19 @@ class _PurchaseReceiptHistoryScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text(
           'Riwayat Penerimaan Barang (GRN)',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh, color: Colors.white),
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.emerald),
             onPressed: () => widget.purchasingService.fetchPurchaseReceipts(),
           ),
         ],
@@ -46,7 +50,9 @@ class _PurchaseReceiptHistoryScreenState
         builder: (context, _) {
           if (widget.purchasingService.isLoading &&
               widget.purchasingService.purchaseReceipts.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
+            return const Center(
+              child: CircularProgressIndicator(color: AppColors.emerald),
+            );
           }
 
           final receipts = widget.purchasingService.purchaseReceipts;
@@ -54,7 +60,11 @@ class _PurchaseReceiptHistoryScreenState
             return const Center(
               child: Text(
                 'Belum ada riwayat penerimaan barang',
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 16),
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             );
           }
@@ -65,96 +75,83 @@ class _PurchaseReceiptHistoryScreenState
             separatorBuilder: (context, index) => const SizedBox(height: 12),
             itemBuilder: (context, index) {
               final grn = receipts[index];
-              return Card(
-                color: const Color(0xFF1E293B),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: Color(0xFF334155)),
+              return Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.border),
+                  boxShadow: AppCardShadows.soft,
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            grn.referenceNumber,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          grn.referenceNumber,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 17,
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.green.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              grn.status.toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.green,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
+                        AppStatusBadge(
+                          label: grn.status.toUpperCase(),
+                          color: AppColors.emerald,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'PO: ${grn.purchaseOrderReference ?? grn.purchaseOrderId}',
+                      style: const TextStyle(
+                        color: AppColors.sky,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
                       ),
-                      const SizedBox(height: 8),
+                    ),
+                    if (grn.destinationLocationName != null) ...[
+                      const SizedBox(height: 4),
                       Text(
-                        'PO: ${grn.purchaseOrderReference ?? grn.purchaseOrderId}',
+                        'Lokasi: ${grn.destinationLocationName!}',
                         style: const TextStyle(
-                          color: Color(0xFF38BDF8),
-                          fontSize: 13,
-                        ),
-                      ),
-                      if (grn.destinationLocationName != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'Lokasi: ${grn.destinationLocationName!}',
-                          style: const TextStyle(
-                            color: Color(0xFF94A3B8),
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                      if (grn.receivedAt != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'Diterima Pada: ${grn.receivedAt!.toLocal().toString().split('.')[0]}',
-                          style: const TextStyle(
-                            color: Color(0xFF64748B),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                      if (grn.notes != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Catatan: ${grn.notes!}',
-                          style: const TextStyle(
-                            color: Color(0xFFCBD5E1),
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                      const Divider(color: Color(0xFF334155), height: 16),
-                      Text(
-                        'Total Kuantitas Masuk: ${grn.totalReceivedQuantity} unit',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                          fontSize: 13.5,
                         ),
                       ),
                     ],
-                  ),
+                    if (grn.receivedAt != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Diterima Pada: ${grn.receivedAt!.toLocal().toString().split('.')[0]}',
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                    if (grn.notes != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Catatan: ${grn.notes!}',
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ],
+                    const Divider(color: AppColors.border, height: 18),
+                    Text(
+                      'Total Kuantitas Masuk: ${grn.totalReceivedQuantity} unit',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                  ],
                 ),
               );
             },

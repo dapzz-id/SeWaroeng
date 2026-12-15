@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/shift/shift_models.dart';
 import '../../core/shift/shift_service.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class ShiftManagementScreen extends StatefulWidget {
   final ShiftService shiftService;
@@ -18,7 +19,9 @@ class ShiftManagementScreen extends StatefulWidget {
 }
 
 class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
-  final TextEditingController _openingCashController = TextEditingController(text: '100000');
+  final TextEditingController _openingCashController = TextEditingController(
+    text: '100000',
+  );
   final TextEditingController _openingNotesController = TextEditingController();
 
   @override
@@ -41,18 +44,7 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
     super.dispose();
   }
 
-  String _formatCurrency(int minor) {
-    final s = minor.abs().toString();
-    final buffer = StringBuffer();
-    for (int i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) {
-        buffer.write('.');
-      }
-      buffer.write(s[i]);
-    }
-    final prefix = minor < 0 ? '-Rp ' : 'Rp ';
-    return '$prefix${buffer.toString()}';
-  }
+  String _formatCurrency(int minor) => AppFormatters.rupiah(minor);
 
   @override
   Widget build(BuildContext context) {
@@ -66,88 +58,115 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
         final error = widget.shiftService.errorMessage;
 
         return Scaffold(
-          backgroundColor: const Color(0xFF0F172A),
+          backgroundColor: AppColors.canvas,
           appBar: AppBar(
-            backgroundColor: const Color(0xFF1E293B),
+            backgroundColor: AppColors.surface,
+            foregroundColor: AppColors.textPrimary,
             title: const Text(
               'Manajemen Shift & Kasir',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             actions: [
               IconButton(
                 key: const Key('shift_refresh_button'),
-                icon: const Icon(Icons.refresh, color: Color(0xFF38BDF8)),
+                icon: const Icon(Icons.refresh_rounded, color: AppColors.emerald),
                 onPressed: _loadShiftData,
                 tooltip: 'Refresh',
               ),
             ],
           ),
           body: isLoading && shift == null
-              ? const Center(child: CircularProgressIndicator(color: Color(0xFF38BDF8)))
+              ? const Center(
+                  child: CircularProgressIndicator(color: AppColors.emerald),
+                )
               : SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Online-only policy banner
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0369A1).withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFF0284C7)),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.wifi, color: Color(0xFF38BDF8), size: 18),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Mutasi laci kasir wajib online untuk menjamin integritas saldo dan audit trail.',
-                                style: TextStyle(color: Color(0xFFE0F2FE), fontSize: 12),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Online-only policy banner
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.skySoft,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: AppColors.sky.withValues(alpha: 0.4),
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      if (error != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF991B1B).withValues(alpha: 0.3),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFEF4444)),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.error_outline, color: Color(0xFFEF4444)),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  error,
-                                  style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 13),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.wifi_rounded, color: AppColors.sky, size: 20),
+                                SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Mutasi laci kasir wajib online untuk menjamin integritas saldo dan audit trail.',
+                                    style: TextStyle(
+                                      color: AppColors.skyDark,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
+                          const SizedBox(height: 16),
 
-                      if (shift == null || !shift.isOpen)
-                        _buildOpenShiftCard()
-                      else ...[
-                        _buildActiveShiftCard(shift),
-                        const SizedBox(height: 16),
-                        if (summary != null) _buildSummaryGrid(summary),
-                        const SizedBox(height: 16),
-                        _buildActionButtons(shift, summary),
-                        const SizedBox(height: 24),
-                        _buildMovementsSection(movements),
-                      ],
-                    ],
+                          if (error != null) ...[
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: AppColors.roseSoft,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: AppColors.rose),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.error_outline_rounded,
+                                    color: AppColors.rose,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      error,
+                                      style: const TextStyle(
+                                        color: Color(0xFF7F1D1D),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+
+                          if (shift == null || !shift.isOpen)
+                            _buildOpenShiftCard()
+                          else ...[
+                            _buildActiveShiftCard(shift),
+                            const SizedBox(height: 16),
+                            if (summary != null) _buildSummaryGrid(summary),
+                            const SizedBox(height: 16),
+                            _buildActionButtons(shift, summary),
+                            const SizedBox(height: 24),
+                            _buildMovementsSection(movements),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
         );
@@ -156,106 +175,141 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
   }
 
   Widget _buildOpenShiftCard() {
-    return Card(
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFF334155)),
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+        boxShadow: AppCardShadows.soft,
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.lock_clock, color: Color(0xFFF59E0B), size: 28),
-                SizedBox(width: 12),
-                Text(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.amberSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.lock_clock_rounded,
+                  color: AppColors.amber,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(width: 14),
+              const Expanded(
+                child: Text(
                   'Laci Kasir Belum Dibuka',
                   style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Masukkan modal awal uang tunai (float) di laci sebelum memulai transaksi kasir.',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 14.5,
+              height: 1.4,
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Masukkan modal awal uang tunai (float) di laci sebelum memulai transaksi kasir.',
-              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            key: const Key('shift_opening_cash_input'),
+            controller: _openingCashController,
+            keyboardType: TextInputType.number,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
             ),
-            const SizedBox(height: 20),
-            TextField(
-              key: const Key('shift_opening_cash_input'),
-              controller: _openingCashController,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-              decoration: InputDecoration(
-                labelText: 'Modal Awal Tunai (Rp)',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                prefixText: 'Rp ',
-                prefixStyle: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold),
-                filled: true,
-                fillColor: const Color(0xFF0F172A),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
+            decoration: InputDecoration(
+              labelText: 'Modal Awal Tunai (Rp)',
+              prefixText: 'Rp ',
+              prefixStyle: const TextStyle(
+                color: AppColors.emerald,
+                fontWeight: FontWeight.w800,
+                fontSize: 18,
+              ),
+              filled: true,
+              fillColor: AppColors.surfaceElevated,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.borderStrong),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.borderStrong),
               ),
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              children: [50000, 100000, 200000, 500000].map((amt) {
-                return ActionChip(
-                  label: Text(_formatCurrency(amt)),
-                  labelStyle: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12),
-                  backgroundColor: const Color(0xFF0F172A),
-                  side: const BorderSide(color: Color(0xFF0284C7)),
-                  onPressed: () {
-                    setState(() {
-                      _openingCashController.text = amt.toString();
-                    });
-                  },
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('shift_opening_notes_input'),
-              controller: _openingNotesController,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-              decoration: InputDecoration(
-                labelText: 'Catatan Pembukaan (Opsional)',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
-                filled: true,
-                fillColor: const Color(0xFF0F172A),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [50000, 100000, 200000, 500000].map((amt) {
+              return ActionChip(
+                label: Text(_formatCurrency(amt)),
+                labelStyle: const TextStyle(
+                  color: AppColors.emerald,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
                 ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(color: Color(0xFF334155)),
-                ),
+                backgroundColor: AppColors.emeraldSoft,
+                side: BorderSide(color: AppColors.emerald.withValues(alpha: 0.4)),
+                onPressed: () {
+                  setState(() {
+                    _openingCashController.text = amt.toString();
+                  });
+                },
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('shift_opening_notes_input'),
+            controller: _openingNotesController,
+            style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
+            decoration: InputDecoration(
+              labelText: 'Catatan Pembukaan (Opsional)',
+              filled: true,
+              fillColor: AppColors.surfaceElevated,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.borderStrong),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: AppColors.borderStrong),
               ),
             ),
-            const SizedBox(height: 24),
-            ElevatedButton.icon(
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 54,
+            child: ElevatedButton.icon(
               key: const Key('shift_open_button'),
-              icon: const Icon(Icons.key, size: 20),
-              label: const Text('Buka Shift Sekarang', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              icon: const Icon(Icons.key_rounded, size: 22),
+              label: const Text(
+                'Buka Shift Sekarang',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5),
+              ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF10B981),
+                backgroundColor: AppColors.emerald,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
               ),
               onPressed: () async {
                 final amt = int.tryParse(_openingCashController.text.trim()) ?? 0;
@@ -270,81 +324,71 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text('Shift berhasil dibuka!'),
-                        backgroundColor: Color(0xFF10B981),
+                        backgroundColor: AppColors.emerald,
                       ),
                     );
                   }
                 }
               },
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildActiveShiftCard(ShiftModel shift) {
-    return Card(
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFF10B981)),
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.emerald, width: 1.5),
+        boxShadow: AppCardShadows.soft,
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF065F46),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.circle, color: Color(0xFF34D399), size: 10),
-                      SizedBox(width: 6),
-                      Text(
-                        'SHIFT AKTIF',
-                        style: TextStyle(
-                          color: Color(0xFFD1FAE5),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Text(
-                  'ID: ${shift.id.substring(0, 8)}...',
-                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Dibuka oleh: ${shift.openedByName ?? "Kasir"}',
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Waktu buka: ${shift.openedAt.toLocal().toString().substring(0, 19)}',
-              style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-            ),
-            if (shift.notes != null && shift.notes!.isNotEmpty) ...[
-              const SizedBox(height: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const AppStatusBadge(
+                label: 'SHIFT AKTIF',
+                color: AppColors.emerald,
+                icon: Icons.circle,
+              ),
               Text(
-                'Catatan: ${shift.notes}',
-                style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12, fontStyle: FontStyle.italic),
+                'ID: ${shift.id.substring(0, 8)}...',
+                style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
               ),
             ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Dibuka oleh: ${shift.openedByName ?? "Kasir"}',
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: 16,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Waktu buka: ${shift.openedAt.toLocal().toString().substring(0, 19)}',
+            style: const TextStyle(color: AppColors.textSecondary, fontSize: 13.5),
+          ),
+          if (shift.notes != null && shift.notes!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Catatan: ${shift.notes}',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13.5,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -355,21 +399,15 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
       children: [
         // Big Expected Cash Hero Card
         Container(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              colors: [Color(0xFF065F46), Color(0xFF047857)],
+              colors: [Color(0xFF064E3B), AppColors.emerald],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF10B981).withValues(alpha: 0.2),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: AppCardShadows.elevated,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -377,9 +415,9 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
               const Text(
                 'SALDO KAS DIHARAPKAN (SERVER AUTHORITY)',
                 style: TextStyle(
-                  color: Color(0xFFA7F3D0),
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
+                  color: Color(0xFFD1FAE5),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
                   letterSpacing: 0.5,
                 ),
               ),
@@ -390,40 +428,65 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 32,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
               const SizedBox(height: 4),
               const Text(
                 'Total saldo fisik yang seharusnya ada di laci saat ini',
-                style: TextStyle(color: Color(0xFFD1FAE5), fontSize: 12),
+                style: TextStyle(color: Color(0xFFD1FAE5), fontSize: 13.5),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
 
-        // Breakdown items
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: const Color(0xFF1E293B),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFF334155)),
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.border),
+            boxShadow: AppCardShadows.soft,
           ),
           child: Column(
             children: [
-              _buildSummaryRow('Modal Awal (Opening)', summary.openingCash, const Color(0xFF38BDF8)),
-              const Divider(color: Color(0xFF334155)),
-              _buildSummaryRow('Penjualan Tunai (+)', summary.cashSales, const Color(0xFF34D399)),
-              const Divider(color: Color(0xFF334155)),
-              _buildSummaryRow('Kas Masuk (+)', summary.cashIn, const Color(0xFF34D399)),
-              const Divider(color: Color(0xFF334155)),
-              _buildSummaryRow('Kas Keluar (-)', summary.cashOut, const Color(0xFFF87171)),
-              const Divider(color: Color(0xFF334155)),
-              _buildSummaryRow('Refund Tunai (-)', summary.cashRefund, const Color(0xFFF87171)),
-              const Divider(color: Color(0xFF334155)),
-              _buildSummaryRow('Penyesuaian (+/-)', summary.adjustments, const Color(0xFFFBBF24)),
+              _buildSummaryRow(
+                'Modal Awal (Opening)',
+                summary.openingCash,
+                AppColors.sky,
+              ),
+              const Divider(color: AppColors.border),
+              _buildSummaryRow(
+                'Penjualan Tunai (+)',
+                summary.cashSales,
+                AppColors.emerald,
+              ),
+              const Divider(color: AppColors.border),
+              _buildSummaryRow(
+                'Kas Masuk (+)',
+                summary.cashIn,
+                AppColors.emerald,
+              ),
+              const Divider(color: AppColors.border),
+              _buildSummaryRow(
+                'Kas Keluar (-)',
+                summary.cashOut,
+                AppColors.rose,
+              ),
+              const Divider(color: AppColors.border),
+              _buildSummaryRow(
+                'Refund Tunai (-)',
+                summary.cashRefund,
+                AppColors.rose,
+              ),
+              const Divider(color: AppColors.border),
+              _buildSummaryRow(
+                'Penyesuaian (+/-)',
+                summary.adjustments,
+                AppColors.amber,
+              ),
             ],
           ),
         ),
@@ -433,14 +496,26 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
 
   Widget _buildSummaryRow(String label, int minor, Color valueColor) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+          Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           Text(
             _formatCurrency(minor),
-            style: TextStyle(color: valueColor, fontWeight: FontWeight.bold, fontSize: 14),
+            style: TextStyle(
+              color: valueColor,
+              fontWeight: FontWeight.w800,
+              fontSize: 15.5,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),
@@ -451,47 +526,63 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
     return Row(
       children: [
         Expanded(
-          child: ElevatedButton.icon(
-            key: const Key('shift_cash_in_button'),
-            icon: const Icon(Icons.add_circle_outline, size: 18),
-            label: const Text('Cash In'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0F766E),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          child: SizedBox(
+            height: 52,
+            child: ElevatedButton.icon(
+              key: const Key('shift_cash_in_button'),
+              icon: const Icon(Icons.add_circle_outline_rounded, size: 19),
+              label: const Text('Cash In'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.teal,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: () => _showCashInOutDialog(shift, isCashIn: true),
             ),
-            onPressed: () => _showCashInOutDialog(shift, isCashIn: true),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 10),
         Expanded(
-          child: ElevatedButton.icon(
-            key: const Key('shift_cash_out_button'),
-            icon: const Icon(Icons.remove_circle_outline, size: 18),
-            label: const Text('Cash Out'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF9F1239),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          child: SizedBox(
+            height: 52,
+            child: ElevatedButton.icon(
+              key: const Key('shift_cash_out_button'),
+              icon: const Icon(Icons.remove_circle_outline_rounded, size: 19),
+              label: const Text('Cash Out'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.rose,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: () => _showCashInOutDialog(shift, isCashIn: false),
             ),
-            onPressed: () => _showCashInOutDialog(shift, isCashIn: false),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 10),
         Expanded(
-          child: ElevatedButton.icon(
-            key: const Key('shift_close_button'),
-            icon: const Icon(Icons.check_circle_outline, size: 18),
-            label: const Text('Tutup Shift'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF4338CA),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          child: SizedBox(
+            height: 52,
+            child: ElevatedButton.icon(
+              key: const Key('shift_close_button'),
+              icon: const Icon(Icons.check_circle_outline_rounded, size: 19),
+              label: const Text('Tutup Shift'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.indigo,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: () =>
+                  _showCloseShiftDialog(shift, summary?.expectedClosing ?? 0),
             ),
-            onPressed: () => _showCloseShiftDialog(shift, summary?.expectedClosing ?? 0),
           ),
         ),
       ],
@@ -505,10 +596,16 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
     showDialog(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
         title: Text(
-          isCashIn ? 'Catat Uang Masuk (Cash In)' : 'Catat Uang Keluar (Cash Out)',
-          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+          isCashIn
+              ? 'Catat Uang Masuk (Cash In)'
+              : 'Catat Uang Keluar (Cash Out)',
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+          ),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -516,38 +613,42 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
             TextField(
               controller: amtController,
               keyboardType: TextInputType.number,
-              style: const TextStyle(color: Colors.white, fontSize: 16),
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 17),
               decoration: InputDecoration(
                 labelText: 'Jumlah Nominal (Rp)',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                 prefixText: 'Rp ',
                 filled: true,
-                fillColor: const Color(0xFF0F172A),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                fillColor: AppColors.surfaceElevated,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             TextField(
               controller: reasonController,
-              style: const TextStyle(color: Colors.white, fontSize: 14),
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
               decoration: InputDecoration(
-                labelText: isCashIn ? 'Alasan (misal: tambah receh)' : 'Alasan (misal: beli plastik)',
-                labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
+                labelText: isCashIn
+                    ? 'Alasan (misal: tambah receh)'
+                    : 'Alasan (misal: beli plastik)',
                 filled: true,
-                fillColor: const Color(0xFF0F172A),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                fillColor: AppColors.surfaceElevated,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
           ],
         ),
         actions: [
           TextButton(
-            child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+            child: const Text('Batal'),
             onPressed: () => Navigator.of(dialogCtx).pop(),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: isCashIn ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+              backgroundColor: isCashIn ? AppColors.emerald : AppColors.rose,
               foregroundColor: Colors.white,
             ),
             child: const Text('Simpan'),
@@ -565,8 +666,12 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
               if (ok && mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(isCashIn ? 'Cash in berhasil disimpan' : 'Cash out berhasil disimpan'),
-                    backgroundColor: const Color(0xFF10B981),
+                    content: Text(
+                      isCashIn
+                          ? 'Cash in berhasil disimpan'
+                          : 'Cash out berhasil disimpan',
+                    ),
+                    backgroundColor: AppColors.emerald,
                   ),
                 );
               }
@@ -578,7 +683,9 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
   }
 
   void _showCloseShiftDialog(ShiftModel shift, int expectedCash) {
-    final actualController = TextEditingController(text: expectedCash.toString());
+    final actualController = TextEditingController(
+      text: expectedCash.toString(),
+    );
     final notesController = TextEditingController();
 
     showDialog(
@@ -588,21 +695,25 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
           final actual = int.tryParse(actualController.text.trim()) ?? 0;
           final variance = actual - expectedCash;
 
-          Color varColor = const Color(0xFF94A3B8);
+          Color varColor = AppColors.textSecondary;
           String varPrefix = 'Pas';
           if (variance > 0) {
-            varColor = const Color(0xFF34D399);
+            varColor = AppColors.emerald;
             varPrefix = 'Lebih';
           } else if (variance < 0) {
-            varColor = const Color(0xFFF87171);
+            varColor = AppColors.rose;
             varPrefix = 'Kurang';
           }
 
           return AlertDialog(
-            backgroundColor: const Color(0xFF1E293B),
+            backgroundColor: AppColors.surface,
             title: const Text(
               'Tutup Shift & Hitung Uang Fisik',
-              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             content: SingleChildScrollView(
               child: Column(
@@ -611,39 +722,59 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                 children: [
                   Text(
                     'Saldo Sistem: ${_formatCurrency(expectedCash)}',
-                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   TextField(
                     key: const Key('shift_close_actual_cash_input'),
                     controller: actualController,
                     keyboardType: TextInputType.number,
-                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                    ),
                     decoration: InputDecoration(
                       labelText: 'Uang Fisik Dihitung (Rp)',
-                      labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                       prefixText: 'Rp ',
                       filled: true,
-                      fillColor: const Color(0xFF0F172A),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      fillColor: AppColors.surfaceElevated,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     onChanged: (_) => setDialogState(() {}),
                   ),
                   const SizedBox(height: 12),
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0F172A),
-                      borderRadius: BorderRadius.circular(8),
+                      color: varColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: varColor),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('Selisih ($varPrefix):', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                        Text(
+                          'Selisih ($varPrefix):',
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                         Text(
                           _formatCurrency(variance),
-                          style: TextStyle(color: varColor, fontWeight: FontWeight.bold, fontSize: 15),
+                          style: TextStyle(
+                            color: varColor,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
                         ),
                       ],
                     ),
@@ -652,13 +783,17 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                   TextField(
                     key: const Key('shift_close_notes_input'),
                     controller: notesController,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 15,
+                    ),
                     decoration: InputDecoration(
                       labelText: 'Catatan Penutupan',
-                      labelStyle: const TextStyle(color: Color(0xFF94A3B8)),
                       filled: true,
-                      fillColor: const Color(0xFF0F172A),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      fillColor: AppColors.surfaceElevated,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
                 ],
@@ -666,18 +801,19 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
             ),
             actions: [
               TextButton(
-                child: const Text('Batal', style: TextStyle(color: Color(0xFF94A3B8))),
+                child: const Text('Batal'),
                 onPressed: () => Navigator.of(dialogCtx).pop(),
               ),
               ElevatedButton(
                 key: const Key('shift_confirm_close_button'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF6366F1),
+                  backgroundColor: AppColors.indigo,
                   foregroundColor: Colors.white,
                 ),
                 child: const Text('Konfirmasi Tutup Shift'),
                 onPressed: () async {
-                  final actualAmt = int.tryParse(actualController.text.trim()) ?? 0;
+                  final actualAmt =
+                      int.tryParse(actualController.text.trim()) ?? 0;
                   Navigator.of(dialogCtx).pop();
 
                   final ok = await widget.shiftService.closeShift(
@@ -690,7 +826,7 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text('Shift berhasil ditutup!'),
-                        backgroundColor: Color(0xFF10B981),
+                        backgroundColor: AppColors.emerald,
                       ),
                     );
                   }
@@ -710,24 +846,25 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
         const Text(
           'RIWAYAT MUTASI KASIR',
           style: TextStyle(
-            color: Color(0xFF94A3B8),
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
+            color: AppColors.textSecondary,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w800,
             letterSpacing: 0.5,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         if (movements.isEmpty)
           Container(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
-              color: const Color(0xFF1E293B),
-              borderRadius: BorderRadius.circular(8),
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.border),
             ),
             child: const Center(
               child: Text(
                 'Belum ada mutasi kas pada shift ini.',
-                style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
               ),
             ),
           )
@@ -736,26 +873,28 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: movements.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 8),
+            separatorBuilder: (context, index) => const SizedBox(height: 10),
             itemBuilder: (ctx, i) {
               final m = movements[i];
               final isIn = m.isIn;
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFF334155)),
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.border),
+                  boxShadow: AppCardShadows.soft,
                 ),
                 child: Row(
                   children: [
                     CircleAvatar(
-                      radius: 16,
-                      backgroundColor: isIn ? const Color(0xFF065F46) : const Color(0xFF881337),
+                      radius: 18,
+                      backgroundColor:
+                          isIn ? AppColors.emeraldSoft : AppColors.roseSoft,
                       child: Icon(
-                        isIn ? Icons.arrow_downward : Icons.arrow_upward,
-                        color: isIn ? const Color(0xFF34D399) : const Color(0xFFFB7185),
-                        size: 16,
+                        isIn ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                        color: isIn ? AppColors.emerald : AppColors.rose,
+                        size: 18,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -765,12 +904,19 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                         children: [
                           Text(
                             m.reason ?? m.type.toUpperCase(),
-                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             'Tipe: ${m.type} • Oleh: ${m.performedByName ?? "Kasir"}',
-                            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12.5,
+                            ),
                           ),
                         ],
                       ),
@@ -778,9 +924,10 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                     Text(
                       '${isIn ? "+" : "-"}${_formatCurrency(m.amountMinor)}',
                       style: TextStyle(
-                        color: isIn ? const Color(0xFF34D399) : const Color(0xFFFB7185),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
+                        color: isIn ? AppColors.emerald : AppColors.rose,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],

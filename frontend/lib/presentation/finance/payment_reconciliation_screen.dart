@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/payment/payment_reconciliation_models.dart';
 import '../../core/payment/payment_reconciliation_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class PaymentReconciliationScreen extends StatefulWidget {
   final PaymentReconciliationService reconciliationService;
@@ -150,6 +151,7 @@ class _PaymentReconciliationScreenState
         final summary = widget.reconciliationService.summary;
 
         return Scaffold(
+          backgroundColor: AppColors.canvas,
           appBar: AppBar(
             title: const Text('Rekonsiliasi Pembayaran'),
             actions: [

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/whatsapp/whatsapp_models.dart';
 import '../../core/whatsapp/whatsapp_service.dart';
 
@@ -174,7 +175,7 @@ class _WhatsAppSettingsScreenState extends State<WhatsAppSettingsScreen> {
           children: [
             const Text(
               'Masukkan nomor WhatsApp penerima (format 08xxx atau 628xxx):',
-              style: TextStyle(fontSize: 13, color: Colors.black87),
+              style: TextStyle(fontSize: 13.5, color: AppColors.textSecondary),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -243,9 +244,9 @@ class _WhatsAppSettingsScreenState extends State<WhatsAppSettingsScreen> {
         return DefaultTabController(
           length: 3,
           child: Scaffold(
+            backgroundColor: AppColors.canvas,
             appBar: AppBar(
               title: const Text('WhatsApp Integration'),
-              backgroundColor: Theme.of(context).colorScheme.inversePrimary,
               bottom: const TabBar(
                 tabs: [
                   Tab(icon: Icon(Icons.settings), text: 'Konfigurasi'),
@@ -380,7 +381,7 @@ class _WhatsAppSettingsScreenState extends State<WhatsAppSettingsScreen> {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Kredensial disimpan terenkripsi di server (AES-256) dan tidak pernah dikembalikan ke client.',
+                      'Data akun disimpan dengan aman dan tidak akan ditampilkan ulang setelah disimpan.',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 16),

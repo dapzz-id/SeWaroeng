@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/core/api/api_client.dart';
 import 'package:frontend/core/auth/auth_service.dart';
+import 'package:frontend/core/auth/auth_state.dart';
 import 'package:frontend/core/auth/token_storage.dart';
 import 'package:frontend/core/dashboard/dashboard_service.dart';
 import 'package:frontend/core/device/device_service.dart';
@@ -252,14 +253,17 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // 9. Test Drawer Navigation for WhatsApp Settings and Payment Reconciliation
+    // 9. Test Drawer Navigation for WhatsApp Settings, Payment Reconciliation,
+    // and strict Superadmin-only Gateway Settings / SaaS Console gating
     final scaffoldState = tester.state<ScaffoldState>(find.byType(Scaffold));
     scaffoldState.openDrawer();
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('drawer_payment_reconciliation_button')), findsOneWidget);
     expect(find.byKey(const Key('drawer_whatsapp_settings_button')), findsOneWidget);
-    expect(find.byKey(const Key('drawer_payment_gateway_button')), findsOneWidget);
+    // Regular tenant owner should NOT see platform superadmin portal / gateway buttons
+    expect(find.byKey(const Key('drawer_payment_gateway_button')), findsNothing);
+    expect(find.byKey(const Key('drawer_superadmin_portal_button')), findsNothing);
 
     // Tap WhatsApp Settings in Drawer
     await tester.tap(find.byKey(const Key('drawer_whatsapp_settings_button')));
@@ -277,9 +281,22 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // Reopen drawer and test Payment Gateway Settings
+    // Grant Superadmin identity and verify Payment Gateway Settings appears and opens
+    authService.setAuthenticatedUserForTesting(
+      const AuthUser(
+        id: 'superadmin-1',
+        name: 'Platform Admin',
+        email: 'admin@sewaroeng.id',
+        isSuperadmin: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+
     scaffoldState.openDrawer();
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('drawer_superadmin_portal_button')), findsOneWidget);
+    expect(find.byKey(const Key('drawer_payment_gateway_button')), findsOneWidget);
+
     await tester.tap(find.byKey(const Key('drawer_payment_gateway_button')));
     await tester.pumpAndSettle();
     expect(find.byType(PaymentGatewaySettingsScreen), findsOneWidget);

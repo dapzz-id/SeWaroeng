@@ -11,10 +11,12 @@ class OrderService extends ChangeNotifier {
   List<OrderModel> _orders = [];
   bool _isLoading = false;
   String? _errorMessage;
+  String? _lastConvertedSaleId;
 
   List<OrderModel> get orders => _orders;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+  String? get lastConvertedSaleId => _lastConvertedSaleId;
 
   OrderService({required this.apiClient});
 
@@ -94,13 +96,14 @@ class OrderService extends ChangeNotifier {
     }
   }
 
-  /// Convert orders to POS Sale
-  Future<bool> convertToSale({
+  /// Convert orders to POS Sale and return the created Sale ID if available.
+  Future<String?> convertToSaleAndReturnId({
     required String outletId,
     required List<String> orderIds,
   }) async {
     _setLoading(true);
     _setError(null);
+    _lastConvertedSaleId = null;
 
     try {
       final response = await apiClient.post<Map<String, dynamic>>(
@@ -113,17 +116,32 @@ class OrderService extends ChangeNotifier {
       );
 
       if (response.isSuccess) {
+        final saleJson = response.data?['sale'] as Map<String, dynamic>?;
+        final saleId = saleJson?['id'] as String?;
+        _lastConvertedSaleId = saleId;
         await fetchOrders(outletId: outletId);
-        return true;
+        return saleId;
       } else {
         _setError(response.message ?? 'Gagal mengonversi pesanan ke penjualan POS.');
-        return false;
+        return null;
       }
     } catch (e) {
       _setError(e.toString());
-      return false;
+      return null;
     } finally {
       _setLoading(false);
     }
+  }
+
+  /// Convert orders to POS Sale
+  Future<bool> convertToSale({
+    required String outletId,
+    required List<String> orderIds,
+  }) async {
+    final saleId = await convertToSaleAndReturnId(
+      outletId: outletId,
+      orderIds: orderIds,
+    );
+    return saleId != null || _errorMessage == null;
   }
 }

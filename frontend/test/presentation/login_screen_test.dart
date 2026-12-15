@@ -41,7 +41,9 @@ void main() {
       MaterialApp(home: LoginScreen(authService: authService)),
     );
 
-    expect(find.text('SeWaroeng'), findsOneWidget);
+    expect(find.text('Selamat datang!'), findsOneWidget);
+    expect(find.text('SeWaroeng'), findsNothing);
+    expect(find.byKey(const Key('large_text_toggle_button')), findsNothing);
     expect(find.byKey(const Key('login_identity_input')), findsOneWidget);
     expect(find.byKey(const Key('login_password_input')), findsOneWidget);
     expect(find.byKey(const Key('login_submit_button')), findsOneWidget);

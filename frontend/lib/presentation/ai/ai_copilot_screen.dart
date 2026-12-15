@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/ai/ai_copilot_models.dart';
 import '../../core/ai/ai_copilot_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class AiCopilotScreen extends StatefulWidget {
   final AiCopilotService copilotService;
@@ -69,12 +70,25 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
     final messages = service.messages;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.auto_awesome, color: Colors.amber),
-            SizedBox(width: 8),
-            Text('AI Business Copilot'),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.pastelLavender,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.auto_awesome_rounded,
+                color: AppColors.violet,
+                size: 18,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('AI Business Copilot'),
           ],
         ),
         actions: [
@@ -87,10 +101,10 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
       ),
       body: Column(
         children: [
-          // Quick suggestion chips
           Container(
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            height: 54,
+            color: AppColors.surface,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _quickSuggestions.length,
@@ -98,19 +112,32 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
               itemBuilder: (context, index) {
                 final suggestion = _quickSuggestions[index];
                 return ActionChip(
-                  label: Text(suggestion, style: const TextStyle(fontSize: 12)),
-                  avatar: const Icon(Icons.lightbulb_outline, size: 14),
-                  onPressed: service.isLoading ? null : () => _sendMessage(suggestion),
+                  backgroundColor: AppColors.pastelSky,
+                  side: const BorderSide(color: AppColors.pastelSkyBorder),
+                  label: Text(
+                    suggestion,
+                    style: const TextStyle(
+                      fontSize: 12.2,
+                      color: AppColors.primaryDark,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  avatar: const Icon(
+                    Icons.lightbulb_outline_rounded,
+                    size: 14,
+                    color: AppColors.primary,
+                  ),
+                  onPressed:
+                      service.isLoading ? null : () => _sendMessage(suggestion),
                 );
               },
             ),
           ),
           const Divider(height: 1),
-          // Chat message list
           Expanded(
             child: ListView.builder(
               controller: _scrollController,
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(18),
               itemCount: messages.length,
               itemBuilder: (context, index) {
                 final msg = messages[index];
@@ -120,34 +147,34 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
           ),
           if (service.isLoading)
             Container(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 18),
               child: const Row(
                 children: [
                   SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.primary,
+                    ),
                   ),
                   SizedBox(width: 10),
                   Text(
-                    'AI sedang menganalisis data bisnis...',
-                    style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Colors.grey),
+                    'Asisten sedang menyiapkan jawaban...',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ),
             ),
-          // Input box
           Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 4,
-                  offset: const Offset(0, -2),
-                ),
-              ],
+            padding: const EdgeInsets.all(14),
+            decoration: const BoxDecoration(
+              color: AppColors.surface,
+              border: Border(top: BorderSide(color: AppColors.border)),
             ),
             child: SafeArea(
               child: Row(
@@ -156,21 +183,35 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
                     child: TextField(
                       controller: _inputController,
                       decoration: InputDecoration(
-                        hintText: 'Tanyakan sesuatu (omzet, stok, menu terlaris)...',
+                        hintText:
+                            'Tanyakan sesuatu (omzet, stok, menu terlaris)...',
+                        filled: true,
+                        fillColor: AppColors.surfaceInput,
                         border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide(color: Colors.grey.shade300),
+                          borderRadius: BorderRadius.circular(999),
+                          borderSide: const BorderSide(color: AppColors.border),
                         ),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(999),
+                          borderSide: const BorderSide(color: AppColors.border),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 11,
+                        ),
                         isDense: true,
                       ),
                       onSubmitted: (_) => _sendMessage(),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                    ),
                     onPressed: service.isLoading ? null : () => _sendMessage(),
-                    icon: const Icon(Icons.send),
+                    icon: const Icon(Icons.send_rounded, size: 19),
                   ),
                 ],
               ),
@@ -188,17 +229,23 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
         child: Container(
           margin: const EdgeInsets.only(bottom: 12, left: 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: Colors.teal.shade600,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(16),
-              topRight: Radius.circular(16),
-              bottomLeft: Radius.circular(16),
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [AppColors.skyBright, AppColors.primary],
+            ),
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(18),
+              topRight: Radius.circular(18),
+              bottomLeft: Radius.circular(18),
             ),
           ),
           child: Text(
             msg.text,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       );
@@ -210,45 +257,65 @@ class _AiCopilotScreenState extends State<AiCopilotScreen> {
         margin: const EdgeInsets.only(bottom: 16, right: 32),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: Colors.grey.shade50,
+          color: AppColors.surface,
           borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(16),
-            bottomRight: Radius.circular(16),
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomRight: Radius.circular(18),
           ),
-          border: Border.all(color: Colors.grey.shade200),
+          border: Border.all(color: AppColors.border),
+          boxShadow: AppCardShadows.soft,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            const Row(
               children: [
                 CircleAvatar(
-                  radius: 12,
-                  backgroundColor: Colors.amber.shade100,
-                  child: const Icon(Icons.auto_awesome, size: 14, color: Colors.amber),
+                  radius: 13,
+                  backgroundColor: AppColors.pastelLavender,
+                  child: Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 14,
+                    color: AppColors.violet,
+                  ),
                 ),
-                const SizedBox(width: 8),
-                const Text(
-                  'AI Business Copilot',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                SizedBox(width: 8),
+                Text(
+                  'Asisten Usaha Pintar',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             SelectableText(
               msg.text,
-              style: const TextStyle(fontSize: 14, height: 1.4),
+              style: const TextStyle(
+                fontSize: 14.5,
+                height: 1.5,
+                color: AppColors.textPrimary,
+              ),
             ),
             if (msg.responseData != null) ...[
               const Divider(height: 16),
               Row(
                 children: [
-                  Icon(Icons.verified_outlined, size: 12, color: Colors.grey.shade600),
-                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.verified_outlined,
+                    size: 13,
+                    color: AppColors.textMuted,
+                  ),
+                  const SizedBox(width: 5),
                   Text(
                     'Sumber: ${msg.responseData!.source} • Periode: ${msg.responseData!.period}',
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                 ],
               ),

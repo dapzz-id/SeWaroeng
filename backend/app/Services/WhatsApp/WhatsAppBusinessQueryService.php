@@ -507,11 +507,11 @@ class WhatsAppBusinessQueryService
                 ->where('status', 'active')
                 ->first();
             $roleSlug = $membership?->role?->slug;
-            if ($roleSlug === 'cashier') {
+            if (! in_array($roleSlug, ['owner', 'manager', 'accountant'], true)) {
                 return [
                     'intent' => 'unauthorized_finance',
                     'success' => false,
-                    'reply_text' => 'Akses ditolak: Hanya Pemilik (Owner) dan Manajer yang memiliki wewenang untuk melihat data laba dan keuangan.'
+                    'reply_text' => 'Akses ditolak: Hanya Pemilik (Owner), Manajer, atau Akuntan yang memiliki wewenang untuk melihat data laba dan keuangan.'
                         .$this->getEscalationFooter($tenant),
                     'data' => [],
                 ];

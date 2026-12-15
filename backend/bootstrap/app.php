@@ -43,6 +43,7 @@ use App\Http\Middleware\EnsureAccountIsActive;
 use App\Http\Middleware\EnsureIdempotentRequest;
 use App\Http\Middleware\EnsurePlatformSuperadmin;
 use App\Http\Middleware\ResolveTenantContext;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Responses\ApiResponse;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -66,13 +67,31 @@ return Application::configure(basePath: dirname(__DIR__))
         apiPrefix: 'api/v1',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $trustedProxies = env('TRUSTED_PROXIES', '*');
-        $middleware->trustProxies(at: $trustedProxies === '*' ? '*' : explode(',', (string) $trustedProxies));
+        $trustedProxies = trim((string) env('TRUSTED_PROXIES', ''));
+        if ($trustedProxies !== '') {
+            $middleware->trustProxies(
+                at: $trustedProxies === '*'
+                    ? '*'
+                    : array_values(array_filter(array_map('trim', explode(',', $trustedProxies))))
+            );
+        }
+
+        // Global defense-in-depth HTTP security headers on web & API
+        $middleware->web(append: [
+            SecurityHeaders::class,
+        ]);
 
         // Global middleware for API routes
-        $middleware->api(prepend: [
-            AssignRequestCorrelationId::class,
-        ]);
+        $middleware->api(
+            prepend: [
+                AssignRequestCorrelationId::class,
+            ],
+            append: [
+                SecurityHeaders::class,
+            ],
+        );
+
+        $middleware->throttleApi('api');
 
         // Named middleware aliases
         $middleware->alias([

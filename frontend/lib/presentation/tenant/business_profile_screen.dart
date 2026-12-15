@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/tenant/tenant_model.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class BusinessProfileScreen extends StatefulWidget {
   final TenantService tenantService;
@@ -29,6 +30,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   String _businessType = 'fnb';
   String _currency = 'IDR';
   String _timezone = 'Asia/Jakarta';
+  late Map<String, bool> _enabledModules;
 
   @override
   void initState() {
@@ -62,6 +64,21 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     _businessType = tenant.businessType;
     _currency = tenant.currency;
     _timezone = tenant.timezone;
+    _enabledModules = Map<String, bool>.from(tenant.enabledModules);
+  }
+
+  void _applyModulePreset(String presetBusinessType, {bool allOn = false}) {
+    setState(() {
+      if (allOn) {
+        _enabledModules = {
+          for (final f in TenantModel.configurableFeatures) f['key']!: true,
+        };
+      } else {
+        _enabledModules = TenantModel.defaultModulesForBusinessType(
+          presetBusinessType,
+        );
+      }
+    });
   }
 
   @override
@@ -113,6 +130,9 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
           : null,
       'currency': _currency,
       'timezone': _timezone,
+      'settings': {
+        'enabled_modules': _enabledModules,
+      },
       if (_latController.text.isNotEmpty)
         'latitude': double.tryParse(_latController.text),
       if (_lngController.text.isNotEmpty)
@@ -128,7 +148,7 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Profil bisnis berhasil diperbarui.'),
-          backgroundColor: Color(0xFF059669),
+          backgroundColor: AppColors.emerald,
         ),
       );
     }
@@ -137,15 +157,18 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text(
           'Profil Bisnis',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
       ),
       body: SafeArea(
         child: AnimatedBuilder(
@@ -158,353 +181,477 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             return Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 24.0,
-                  vertical: 24.0,
+                  horizontal: 20.0,
+                  vertical: 20.0,
                 ),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 600),
+                  constraints: const BoxConstraints(maxWidth: 640),
                   child: Form(
                     key: _formKey,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Error Banner
                         if (errorMessage != null) ...[
                           Container(
                             key: const Key('business_profile_error_banner'),
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF7F1D1D),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: const Color(0xFFDC2626),
-                              ),
+                              color: AppColors.roseSoft,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: AppColors.rose),
                             ),
                             child: Row(
                               children: [
                                 const Icon(
-                                  Icons.error_outline,
-                                  color: Colors.white,
-                                  size: 20,
+                                  Icons.error_outline_rounded,
+                                  color: AppColors.rose,
+                                  size: 22,
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
                                     errorMessage,
                                     style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13,
+                                      color: Color(0xFF7F1D1D),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 18),
                         ],
 
                         // Status Card
-                        Card(
-                          color: const Color(0xFF1E293B),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: const BorderSide(color: Color(0xFF334155)),
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: AppColors.border),
+                            boxShadow: AppCardShadows.soft,
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16.0),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Status Bisnis',
-                                      style: TextStyle(
-                                        color: Color(0xFF94A3B8),
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      tenant?.status == 'active'
-                                          ? 'AKTIF'
-                                          : (tenant?.status == 'suspended'
-                                                ? 'DITANGGUHKAN'
-                                                : 'DIARSIPKAN'),
-                                      key: const Key('business_status_badge'),
-                                      style: TextStyle(
-                                        color: tenant?.status == 'active'
-                                            ? const Color(0xFF34D399)
-                                            : const Color(0xFFF87171),
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Chip(
-                                  label: Text(
-                                    tenant?.role?.toUpperCase() ?? 'OWNER',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Status Bisnis',
+                                    style: TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  backgroundColor: const Color(0xFF0284C7),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    tenant?.status == 'active'
+                                        ? 'AKTIF'
+                                        : (tenant?.status == 'suspended'
+                                              ? 'DITANGGUHKAN'
+                                              : 'DIARSIPKAN'),
+                                    key: const Key('business_status_badge'),
+                                    style: TextStyle(
+                                      color: tenant?.status == 'active'
+                                          ? AppColors.emerald
+                                          : AppColors.rose,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              AppStatusBadge(
+                                label: tenant?.role?.toUpperCase() ?? 'OWNER',
+                                color: AppColors.emerald,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+
+                        _buildSectionCard(
+                          title: 'Identitas Bisnis',
+                          children: [
+                            TextFormField(
+                              key: const Key('profile_business_name_input'),
+                              controller: _nameController,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Nama Bisnis *',
+                                Icons.business_rounded,
+                              ),
+                              validator: (val) => val == null || val.trim().isEmpty
+                                  ? 'Nama bisnis wajib diisi.'
+                                  : null,
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              key: const Key('profile_business_slug_input'),
+                              controller: _slugController,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Slug / URL Bisnis *',
+                                Icons.link_rounded,
+                              ),
+                              validator: (val) => val == null || val.trim().isEmpty
+                                  ? 'Slug wajib diisi.'
+                                  : null,
+                            ),
+                            const SizedBox(height: 14),
+                            DropdownButtonFormField<String>(
+                              key: const Key('profile_business_type_dropdown'),
+                              initialValue: _businessType,
+                              dropdownColor: AppColors.surface,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Jenis Usaha',
+                                Icons.category_rounded,
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'fnb',
+                                  child: Text('F&B (Makanan & Minuman)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'retail',
+                                  child: Text('Retail & Toko'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'service',
+                                  child: Text('Jasa & Layanan'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'production',
+                                  child: Text('Produksi & Manufaktur'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'online_seller',
+                                  child: Text('Penjual Online'),
+                                ),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() => _businessType = val);
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              key: const Key('profile_business_description_input'),
+                              controller: _descriptionController,
+                              maxLines: 3,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Deskripsi Singkat',
+                                Icons.description_outlined,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+
+                        _buildSectionCard(
+                          title: 'Kontak Bisnis',
+                          children: [
+                            TextFormField(
+                              key: const Key('profile_business_phone_input'),
+                              controller: _phoneController,
+                              keyboardType: TextInputType.phone,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Nomor Telepon / WhatsApp',
+                                Icons.phone_outlined,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              key: const Key('profile_business_email_input'),
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Email Bisnis',
+                                Icons.email_outlined,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+
+                        _buildSectionCard(
+                          title: 'Alamat Operasional',
+                          children: [
+                            TextFormField(
+                              key: const Key('profile_address_line_input'),
+                              controller: _addressLineController,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Alamat Lengkap',
+                                Icons.place_outlined,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    key: const Key('profile_city_input'),
+                                    controller: _cityController,
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 15.5,
+                                    ),
+                                    decoration: _inputDecoration(
+                                      'Kota / Kab',
+                                      Icons.location_city_outlined,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: TextFormField(
+                                    key: const Key('profile_province_input'),
+                                    controller: _provinceController,
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 15.5,
+                                    ),
+                                    decoration: _inputDecoration(
+                                      'Provinsi',
+                                      Icons.map_outlined,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-
-                        // Section 1: Business Identity
-                        _buildSectionHeader('Identitas Bisnis'),
-                        TextFormField(
-                          key: const Key('profile_business_name_input'),
-                          controller: _nameController,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Nama Bisnis *',
-                            Icons.business,
-                          ),
-                          validator: (val) => val == null || val.trim().isEmpty
-                              ? 'Nama bisnis wajib diisi.'
-                              : null,
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          key: const Key('profile_business_slug_input'),
-                          controller: _slugController,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Slug / URL Bisnis *',
-                            Icons.link,
-                          ),
-                          validator: (val) => val == null || val.trim().isEmpty
-                              ? 'Slug wajib diisi.'
-                              : null,
-                        ),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<String>(
-                          key: const Key('profile_business_type_dropdown'),
-                          initialValue: _businessType,
-                          dropdownColor: const Color(0xFF1E293B),
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Jenis Usaha',
-                            Icons.category,
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'fnb',
-                              child: Text('F&B (Makanan & Minuman)'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'retail',
-                              child: Text('Retail & Toko'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'service',
-                              child: Text('Jasa & Layanan'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'production',
-                              child: Text('Produksi & Manufaktur'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'online_seller',
-                              child: Text('Penjual Online'),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              key: const Key('profile_postal_code_input'),
+                              controller: _postalCodeController,
+                              keyboardType: TextInputType.number,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Kode Pos',
+                                Icons.markunread_mailbox_outlined,
+                              ),
                             ),
                           ],
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(() => _businessType = val);
-                            }
-                          },
                         ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          key: const Key('profile_business_description_input'),
-                          controller: _descriptionController,
-                          maxLines: 3,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Deskripsi Singkat',
-                            Icons.description,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
 
-                        // Section 2: Contact
-                        _buildSectionHeader('Kontak Bisnis'),
-                        TextFormField(
-                          key: const Key('profile_business_phone_input'),
-                          controller: _phoneController,
-                          keyboardType: TextInputType.phone,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Nomor Telepon / WhatsApp',
-                            Icons.phone,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          key: const Key('profile_business_email_input'),
-                          controller: _emailController,
-                          keyboardType: TextInputType.emailAddress,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Email Bisnis',
-                            Icons.email,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-
-                        // Section 3: Address
-                        _buildSectionHeader('Alamat Operasional'),
-                        TextFormField(
-                          key: const Key('profile_address_line_input'),
-                          controller: _addressLineController,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Alamat Lengkap',
-                            Icons.place,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
+                        _buildSectionCard(
+                          title: 'Lokalisasi & Zona Waktu',
                           children: [
-                            Expanded(
-                              child: TextFormField(
-                                key: const Key('profile_city_input'),
-                                controller: _cityController,
-                                style: const TextStyle(color: Colors.white),
-                                decoration: _inputDecoration(
-                                  'Kota / Kab',
-                                  Icons.location_city,
+                            DropdownButtonFormField<String>(
+                              key: const Key('profile_currency_dropdown'),
+                              initialValue: _currency,
+                              isExpanded: true,
+                              dropdownColor: AppColors.surface,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Mata Uang',
+                                Icons.attach_money_rounded,
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'IDR',
+                                  child: Text('IDR (Rupiah)'),
                                 ),
+                                DropdownMenuItem(
+                                  value: 'USD',
+                                  child: Text('USD (US Dollar)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'SGD',
+                                  child: Text('SGD (Singapore Dollar)'),
+                                ),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) setState(() => _currency = val);
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                            DropdownButtonFormField<String>(
+                              key: const Key('profile_timezone_dropdown'),
+                              initialValue: _timezone,
+                              isExpanded: true,
+                              dropdownColor: AppColors.surface,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Zona Waktu',
+                                Icons.access_time_rounded,
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'Asia/Jakarta',
+                                  child: Text('WIB (Asia/Jakarta)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'Asia/Makassar',
+                                  child: Text('WITA (Asia/Makassar)'),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'Asia/Jayapura',
+                                  child: Text('WIT (Asia/Jayapura)'),
+                                ),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) setState(() => _timezone = val);
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+
+                        _buildSectionCard(
+                          title: 'Pengaturan Fitur Toko (Kustomisasi Modul)',
+                          children: [
+                            const Text(
+                              'Pilih fitur yang ingin ditampilkan di dashboard dan menu sesuai jenis usaha Anda. Misalnya toko bangunan atau kelontong dapat menonaktifkan Meja & Dapur.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppColors.textSecondary,
+                                height: 1.45,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                key: const Key('profile_province_input'),
-                                controller: _provinceController,
-                                style: const TextStyle(color: Colors.white),
-                                decoration: _inputDecoration(
-                                  'Provinsi',
-                                  Icons.map,
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ActionChip(
+                                  avatar: const Icon(
+                                    Icons.store_rounded,
+                                    size: 16,
+                                    color: AppColors.primary,
+                                  ),
+                                  label: const Text('Preset Toko / Bangunan'),
+                                  onPressed: () => _applyModulePreset('retail'),
                                 ),
-                              ),
+                                ActionChip(
+                                  avatar: const Icon(
+                                    Icons.restaurant_rounded,
+                                    size: 16,
+                                    color: AppColors.emerald,
+                                  ),
+                                  label: const Text('Preset Restoran / Kafe'),
+                                  onPressed: () => _applyModulePreset('fnb'),
+                                ),
+                                ActionChip(
+                                  avatar: const Icon(
+                                    Icons.done_all_rounded,
+                                    size: 16,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                  label: const Text('Aktifkan Semua'),
+                                  onPressed: () =>
+                                      _applyModulePreset('fnb', allOn: true),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          key: const Key('profile_postal_code_input'),
-                          controller: _postalCodeController,
-                          keyboardType: TextInputType.number,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Kode Pos',
-                            Icons.markunread_mailbox,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-
-                        // Section 4: Localization
-                        _buildSectionHeader('Lokalisasi & Zona Waktu'),
-                        DropdownButtonFormField<String>(
-                          key: const Key('profile_currency_dropdown'),
-                          initialValue: _currency,
-                          isExpanded: true,
-                          dropdownColor: const Color(0xFF1E293B),
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Mata Uang',
-                            Icons.attach_money,
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'IDR',
-                              child: Text('IDR (Rupiah)'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'USD',
-                              child: Text('USD (US Dollar)'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'SGD',
-                              child: Text('SGD (Singapore Dollar)'),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            if (val != null) setState(() => _currency = val);
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<String>(
-                          key: const Key('profile_timezone_dropdown'),
-                          initialValue: _timezone,
-                          isExpanded: true,
-                          dropdownColor: const Color(0xFF1E293B),
-                          style: const TextStyle(color: Colors.white),
-                          decoration: _inputDecoration(
-                            'Zona Waktu',
-                            Icons.access_time,
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Asia/Jakarta',
-                              child: Text('WIB (Asia/Jakarta)'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Asia/Makassar',
-                              child: Text('WITA (Asia/Makassar)'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Asia/Jayapura',
-                              child: Text('WIT (Asia/Jayapura)'),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            if (val != null) setState(() => _timezone = val);
-                          },
-                        ),
-                        const SizedBox(height: 28),
-
-                        // Save Button
-                        ElevatedButton(
-                          key: const Key('profile_save_button'),
-                          onPressed: isLoading ? null : _save,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0284C7),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          child: isLoading
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      Colors.white,
+                            const SizedBox(height: 10),
+                            const Divider(height: 1, color: AppColors.border),
+                            ...TenantModel.configurableFeatures.map((feature) {
+                              final key = feature['key']!;
+                              final enabled = _enabledModules[key] ?? true;
+                              return Material(
+                                type: MaterialType.transparency,
+                                child: SwitchListTile.adaptive(
+                                  key: Key('module_toggle_$key'),
+                                  contentPadding: EdgeInsets.zero,
+                                  activeTrackColor: AppColors.primary,
+                                  title: Text(
+                                    feature['label']!,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
                                     ),
                                   ),
-                                )
-                              : const Text(
-                                  'Simpan Perubahan',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
+                                  subtitle: Text(
+                                    feature['subtitle']!,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.textMuted,
+                                    ),
                                   ),
+                                  value: enabled,
+                                  onChanged: (val) {
+                                    setState(() => _enabledModules[key] = val);
+                                  },
                                 ),
+                              );
+                            }),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
+
+                        SizedBox(
+                          height: 54,
+                          child: ElevatedButton(
+                            key: const Key('profile_save_button'),
+                            onPressed: isLoading ? null : _save,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.emerald,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: isLoading
+                                ? const SizedBox(
+                                    height: 22,
+                                    width: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Colors.white,
+                                      ),
+                                    ),
+                                  )
+                                : const Text(
+                                    'Simpan Perubahan',
+                                    style: TextStyle(
+                                      fontSize: 16.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                          ),
                         ),
                       ],
                     ),
@@ -518,16 +665,32 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     );
   }
 
-  Widget _buildSectionHeader(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0, top: 4.0),
-      child: Text(
-        title,
-        style: const TextStyle(
-          color: Color(0xFF38BDF8),
-          fontSize: 14,
-          fontWeight: FontWeight.bold,
-        ),
+  Widget _buildSectionCard({
+    required String title,
+    required List<Widget> children,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+        boxShadow: AppCardShadows.soft,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              color: AppColors.emerald,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 14),
+          ...children,
+        ],
       ),
     );
   }
@@ -535,17 +698,25 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   InputDecoration _inputDecoration(String label, IconData icon) {
     return InputDecoration(
       labelText: label,
-      labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-      prefixIcon: Icon(icon, color: const Color(0xFF94A3B8), size: 20),
+      labelStyle: const TextStyle(
+        color: AppColors.textSecondary,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w600,
+      ),
+      prefixIcon: Icon(icon, color: AppColors.emerald, size: 21),
       filled: true,
-      fillColor: const Color(0xFF1E293B),
+      fillColor: AppColors.surfaceElevated,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF334155)),
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppColors.borderStrong, width: 1.5),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF334155)),
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppColors.borderStrong, width: 1.5),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppColors.emerald, width: 2),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/inventory/inventory_models.dart';
 import '../../core/inventory/inventory_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class StockOpnameScreen extends StatefulWidget {
   final InventoryService inventoryService;
@@ -17,6 +18,12 @@ class _StockOpnameScreenState extends State<StockOpnameScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.inventoryService.fetchOpnames();
+      if (widget.inventoryService.locations.isEmpty) {
+        widget.inventoryService.fetchLocations();
+      }
+      if (widget.inventoryService.items.isEmpty) {
+        widget.inventoryService.fetchItems();
+      }
     });
   }
 
@@ -75,6 +82,7 @@ class _StockOpnameScreenState extends State<StockOpnameScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Stock Opname (Audit Fisik)'),
         actions: [
@@ -88,7 +96,7 @@ class _StockOpnameScreenState extends State<StockOpnameScreen> {
         onPressed: _openCreateOpnameDialog,
         icon: const Icon(Icons.add_task),
         label: const Text('Mulai Hitung Opname'),
-        backgroundColor: const Color(0xFF6366F1),
+        backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
       ),
       body: ListenableBuilder(
@@ -266,25 +274,71 @@ class _CreateOpnameDialog extends StatefulWidget {
 class _CreateOpnameDialogState extends State<_CreateOpnameDialog> {
   late InventoryLocationModel? _selectedLocation;
   final _notesController = TextEditingController();
+  final _searchController = TextEditingController();
   final Map<String, TextEditingController> _countControllers = {};
+  final Map<String, TextEditingController> _bulkControllers = {};
+  final Map<String, TextEditingController> _packSizeControllers = {};
+  final Map<String, TextEditingController> _retailControllers = {};
+  bool _useBulkRetailMode = false;
+  String _searchQuery = '';
   bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
-    _selectedLocation = widget.inventoryService.selectedLocation;
+    _selectedLocation = widget.inventoryService.selectedLocation ??
+        (widget.inventoryService.locations.isNotEmpty
+            ? widget.inventoryService.locations.first
+            : null);
+    _ensureControllers();
+  }
+
+  void _ensureControllers() {
     for (final item in widget.inventoryService.items) {
-      _countControllers[item.id] = TextEditingController();
+      _countControllers.putIfAbsent(item.id, () => TextEditingController());
+      _bulkControllers.putIfAbsent(item.id, () => TextEditingController());
+      _packSizeControllers.putIfAbsent(
+        item.id,
+        () => TextEditingController(text: '1'),
+      );
+      _retailControllers.putIfAbsent(item.id, () => TextEditingController());
     }
   }
 
   @override
   void dispose() {
     _notesController.dispose();
+    _searchController.dispose();
     for (final c in _countControllers.values) {
       c.dispose();
     }
+    for (final c in _bulkControllers.values) {
+      c.dispose();
+    }
+    for (final c in _packSizeControllers.values) {
+      c.dispose();
+    }
+    for (final c in _retailControllers.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  double? _computePhysicalQty(InventoryItemModel item) {
+    if (!_useBulkRetailMode) {
+      final text = _countControllers[item.id]?.text.trim() ?? '';
+      if (text.isEmpty) return null;
+      return double.tryParse(text);
+    }
+    final bulkText = _bulkControllers[item.id]?.text.trim() ?? '';
+    final retailText = _retailControllers[item.id]?.text.trim() ?? '';
+    if (bulkText.isEmpty && retailText.isEmpty) return null;
+    final bulk = double.tryParse(bulkText.isEmpty ? '0' : bulkText) ?? 0;
+    final pack =
+        double.tryParse(_packSizeControllers[item.id]?.text.trim() ?? '1') ?? 1;
+    final retail =
+        double.tryParse(retailText.isEmpty ? '0' : retailText) ?? 0;
+    return (bulk * (pack > 0 ? pack : 1)) + retail;
   }
 
   Future<void> _submitOpname() async {
@@ -297,16 +351,21 @@ class _CreateOpnameDialogState extends State<_CreateOpnameDialog> {
 
     final items = <Map<String, dynamic>>[];
     for (final item in widget.inventoryService.items) {
-      final text = _countControllers[item.id]?.text.trim() ?? '';
-      if (text.isNotEmpty) {
-        final parsed = double.tryParse(text);
-        if (parsed != null && parsed >= 0) {
-          items.add({
-            'inventory_item_id': item.id,
-            'physical_quantity': parsed,
-            'reason': 'Penghitungan fisik berkala',
-          });
+      final parsed = _computePhysicalQty(item);
+      if (parsed != null && parsed >= 0) {
+        String reason = 'Penghitungan fisik berkala';
+        if (_useBulkRetailMode) {
+          final bulkText = _bulkControllers[item.id]?.text.trim() ?? '0';
+          final packText = _packSizeControllers[item.id]?.text.trim() ?? '1';
+          final retailText = _retailControllers[item.id]?.text.trim() ?? '0';
+          reason =
+              'Opname inti+eceran: ${bulkText.isEmpty ? '0' : bulkText} x $packText + ${retailText.isEmpty ? '0' : retailText} ${item.baseUnit}';
         }
+        items.add({
+          'inventory_item_id': item.id,
+          'physical_quantity': parsed,
+          'reason': reason,
+        });
       }
     }
 
@@ -357,30 +416,39 @@ class _CreateOpnameDialogState extends State<_CreateOpnameDialog> {
 
   @override
   Widget build(BuildContext context) {
+    _ensureControllers();
+    final filteredItems = widget.inventoryService.items.where((item) {
+      if (_searchQuery.isEmpty) return true;
+      final q = _searchQuery.toLowerCase();
+      return item.name.toLowerCase().contains(q) ||
+          (item.sku?.toLowerCase().contains(q) ?? false);
+    }).toList();
+
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 600),
+        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
         padding: const EdgeInsets.all(24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                const Icon(Icons.add_task, color: Color(0xFF6366F1)),
+                const Icon(Icons.add_task, color: AppColors.primary),
                 const SizedBox(width: 12),
-                const Text(
-                  'Buat Sesi Stock Opname',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                const Expanded(
+                  child: Text(
+                    'Buat Sesi Stock Opname',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.of(context).pop(),
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             DropdownButtonFormField<InventoryLocationModel>(
               initialValue: _selectedLocation,
               decoration: const InputDecoration(
@@ -392,81 +460,235 @@ class _CreateOpnameDialogState extends State<_CreateOpnameDialog> {
               }).toList(),
               onChanged: (val) => setState(() => _selectedLocation = val),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _notesController,
-              decoration: const InputDecoration(
-                labelText: 'Catatan Audit',
-                border: OutlineInputBorder(),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _notesController,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan Audit',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    decoration: const InputDecoration(
+                      labelText: 'Cari Barang / SKU...',
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.pastelSky,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.pastelSkyBorder),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.inventory_rounded,
+                    size: 18,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Mode Hitung Inti (Dus/Sak) + Eceran',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  Switch.adaptive(
+                    value: _useBulkRetailMode,
+                    activeTrackColor: AppColors.primary,
+                    onChanged: (v) => setState(() => _useBulkRetailMode = v),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             const Text(
               'Input Hasil Fisik Barang:',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Expanded(
-              child: ListView.builder(
-                itemCount: widget.inventoryService.items.length,
-                itemBuilder: (ctx, idx) {
-                  final item = widget.inventoryService.items[idx];
-                  final controller = _countControllers[item.id]!;
+              child: filteredItems.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'Tidak ada barang yang cocok.',
+                        style: TextStyle(color: AppColors.textMuted),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: filteredItems.length,
+                      itemBuilder: (ctx, idx) {
+                        final item = filteredItems[idx];
+                        final sysQty = item.locationBalance?.onHand ?? item.totalOnHand;
+                        final physQty = _computePhysicalQty(item);
+                        final diff = physQty != null ? physQty - sysQty : null;
 
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceElevated,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.border),
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                item.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w500,
-                                ),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.name,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Sistem: ${item.effectiveOnHand} ${item.baseUnit}${item.sku != null ? ' • SKU: ${item.sku}' : ''}',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (diff != null)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: diff == 0
+                                            ? AppColors.pastelMint
+                                            : (diff > 0
+                                                ? AppColors.pastelSky
+                                                : AppColors.pastelCoral),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        diff == 0
+                                            ? 'Sesuai'
+                                            : '${diff > 0 ? '+' : ''}${diff.toStringAsFixed(2)} ${item.baseUnit}',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: diff == 0
+                                              ? AppColors.successDark
+                                              : (diff > 0
+                                                  ? AppColors.primary
+                                                  : AppColors.roseDark),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                              Text(
-                                'Sistem: ${item.effectiveOnHand} ${item.baseUnit}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey.shade600,
+                              const SizedBox(height: 8),
+                              if (!_useBulkRetailMode)
+                                TextField(
+                                  controller: _countControllers[item.id],
+                                  onChanged: (_) => setState(() {}),
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                                  decoration: InputDecoration(
+                                    labelText: 'Jumlah Fisik (${item.baseUnit})',
+                                    border: const OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                )
+                              else
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _bulkControllers[item.id],
+                                        onChanged: (_) => setState(() {}),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Jml Inti',
+                                          hintText: 'Dus/Sak',
+                                          border: OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: TextField(
+                                        controller:
+                                            _packSizeControllers[item.id],
+                                        onChanged: (_) => setState(() {}),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                        decoration: InputDecoration(
+                                          labelText: 'Isi/${item.baseUnit}',
+                                          border: const OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _retailControllers[item.id],
+                                        onChanged: (_) => setState(() {}),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                        decoration: InputDecoration(
+                                          labelText: 'Eceran (${item.baseUnit})',
+                                          border: const OutlineInputBorder(),
+                                          isDense: true,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          flex: 2,
-                          child: TextField(
-                            controller: controller,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: 'Fisik (${item.baseUnit})',
-                              border: const OutlineInputBorder(),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
             ),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: _isSubmitting ? null : _submitOpname,
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF6366F1),
+                backgroundColor: AppColors.primary,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/tenant/outlet_model.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class OutletManagementScreen extends StatefulWidget {
   final TenantService tenantService;
@@ -15,7 +16,6 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
   @override
   void initState() {
     super.initState();
-    // Refresh outlets on load
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final tenantId = widget.tenantService.activeTenant?.id;
       if (tenantId != null && tenantId.isNotEmpty) {
@@ -28,9 +28,9 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) =>
           _OutletFormSheet(tenantService: widget.tenantService, outlet: outlet),
@@ -51,9 +51,8 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                 ? 'Outlet "${outlet.name}" berhasil diaktifkan.'
                 : 'Outlet "${outlet.name}" telah dinonaktifkan.',
           ),
-          backgroundColor: newStatus == 'active'
-              ? const Color(0xFF059669)
-              : const Color(0xFFD97706),
+          backgroundColor:
+              newStatus == 'active' ? AppColors.emerald : AppColors.amber,
         ),
       );
     }
@@ -66,7 +65,7 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
           content: Text(
             'Outlet nonaktif tidak dapat dijadikan outlet operasional.',
           ),
-          backgroundColor: Color(0xFFEF4444),
+          backgroundColor: AppColors.rose,
         ),
       );
       return;
@@ -77,7 +76,7 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Outlet aktif diubah ke "${outlet.name}".'),
-          backgroundColor: const Color(0xFF059669),
+          backgroundColor: AppColors.emerald,
         ),
       );
     }
@@ -86,19 +85,23 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text(
           'Kelola Outlet',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
         elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           IconButton(
             key: const Key('refresh_outlets_button'),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.emerald),
+            tooltip: 'Segarkan',
             onPressed: () {
               final tenantId = widget.tenantService.activeTenant?.id;
               if (tenantId != null) {
@@ -110,11 +113,12 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         key: const Key('add_outlet_fab'),
-        backgroundColor: const Color(0xFF0284C7),
-        icon: const Icon(Icons.add, color: Colors.white),
+        backgroundColor: AppColors.emerald,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
         label: const Text(
           'Tambah Outlet',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         onPressed: () => _openOutletForm(),
       ),
@@ -129,13 +133,12 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
 
             if (isLoading && outlets.isEmpty) {
               return const Center(
-                child: CircularProgressIndicator(
-                  valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF38BDF8)),
-                ),
+                child: CircularProgressIndicator(color: AppColors.emerald),
               );
             }
 
             return RefreshIndicator(
+              color: AppColors.emerald,
               onRefresh: () async {
                 final tenantId = widget.tenantService.activeTenant?.id;
                 if (tenantId != null) {
@@ -143,31 +146,32 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                 }
               },
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
                 children: [
                   if (errorMessage != null) ...[
                     Container(
                       key: const Key('outlets_error_banner'),
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF7F1D1D),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFDC2626)),
+                        color: AppColors.roseSoft,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.rose),
                       ),
                       child: Row(
                         children: [
                           const Icon(
-                            Icons.error_outline,
-                            color: Colors.white,
-                            size: 20,
+                            Icons.error_outline_rounded,
+                            color: AppColors.rose,
+                            size: 22,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               errorMessage,
                               style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
+                                color: Color(0xFF7F1D1D),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
@@ -180,44 +184,52 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                   if (outlets.isEmpty)
                     Center(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 40),
-                        child: Column(
-                          children: [
-                            const Icon(
-                              Icons.store_mall_directory_outlined,
-                              size: 64,
-                              color: Color(0xFF64748B),
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Belum ada outlet terdaftar.',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
+                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        child: Container(
+                          padding: const EdgeInsets.all(28),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.store_mall_directory_outlined,
+                                size: 64,
+                                color: AppColors.emerald,
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'Tambahkan outlet untuk mulai mengatur operasional warung / toko Anda.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Color(0xFF94A3B8),
-                                fontSize: 13,
+                              const SizedBox(height: 16),
+                              const Text(
+                                'Belum ada outlet terdaftar.',
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 20),
-                            ElevatedButton.icon(
-                              key: const Key('empty_add_outlet_button'),
-                              onPressed: () => _openOutletForm(),
-                              icon: const Icon(Icons.add),
-                              label: const Text('Tambah Outlet Pertama'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0284C7),
-                                foregroundColor: Colors.white,
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Tambahkan outlet untuk mulai mengatur operasional warung / toko Anda.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 14,
+                                ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 20),
+                              ElevatedButton.icon(
+                                key: const Key('empty_add_outlet_button'),
+                                onPressed: () => _openOutletForm(),
+                                icon: const Icon(Icons.add_rounded),
+                                label: const Text('Tambah Outlet Pertama'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.emerald,
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     )
@@ -225,36 +237,38 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                     ...outlets.map((outlet) {
                       final isCurrentActive = activeOutlet?.id == outlet.id;
 
-                      return Card(
+                      return Container(
                         key: Key('outlet_card_${outlet.id}'),
-                        margin: const EdgeInsets.only(bottom: 12),
-                        color: const Color(0xFF1E293B),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
                             color: isCurrentActive
-                                ? const Color(0xFF0284C7)
-                                : const Color(0xFF334155),
+                                ? AppColors.emerald
+                                : AppColors.border,
                             width: isCurrentActive ? 2 : 1,
                           ),
+                          boxShadow: AppCardShadows.soft,
                         ),
                         child: Padding(
-                          padding: const EdgeInsets.all(16.0),
+                          padding: const EdgeInsets.all(18.0),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
                                   CircleAvatar(
+                                    radius: 22,
                                     backgroundColor: outlet.isActive
-                                        ? const Color(0xFF065F46)
-                                        : const Color(0xFF475569),
+                                        ? AppColors.emeraldSoft
+                                        : AppColors.surfaceElevated,
                                     child: Icon(
-                                      Icons.storefront,
+                                      Icons.storefront_rounded,
                                       color: outlet.isActive
-                                          ? const Color(0xFF34D399)
-                                          : const Color(0xFF94A3B8),
-                                      size: 20,
+                                          ? AppColors.emerald
+                                          : AppColors.textMuted,
+                                      size: 22,
                                     ),
                                   ),
                                   const SizedBox(width: 12),
@@ -269,9 +283,9 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                               child: Text(
                                                 outlet.name,
                                                 style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.bold,
+                                                  color: AppColors.textPrimary,
+                                                  fontSize: 17,
+                                                  fontWeight: FontWeight.w800,
                                                 ),
                                               ),
                                             ),
@@ -279,69 +293,43 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                             Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
+                                                    horizontal: 8,
+                                                    vertical: 3,
                                                   ),
                                               decoration: BoxDecoration(
-                                                color: const Color(0xFF334155),
+                                                color: AppColors.skySoft,
                                                 borderRadius:
-                                                    BorderRadius.circular(4),
+                                                    BorderRadius.circular(6),
                                               ),
                                               child: Text(
                                                 outlet.code,
                                                 style: const TextStyle(
-                                                  color: Color(0xFF38BDF8),
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
+                                                  color: AppColors.sky,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w800,
                                                 ),
                                               ),
                                             ),
                                           ],
                                         ),
-                                        const SizedBox(height: 2),
+                                        const SizedBox(height: 3),
                                         Text(
                                           outlet.timezone != null
                                               ? 'Zona: ${outlet.timezone}'
                                               : 'Zona: Mengikuti Bisnis',
                                           style: const TextStyle(
-                                            color: Color(0xFF94A3B8),
-                                            fontSize: 12,
+                                            color: AppColors.textSecondary,
+                                            fontSize: 13,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  // Status badge
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: outlet.isActive
-                                          ? const Color(
-                                              0xFF065F46,
-                                            ).withAlpha(100)
-                                          : const Color(
-                                              0xFF7F1D1D,
-                                            ).withAlpha(100),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: outlet.isActive
-                                            ? const Color(0xFF059669)
-                                            : const Color(0xFFDC2626),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      outlet.isActive ? 'AKTIF' : 'NONAKTIF',
-                                      style: TextStyle(
-                                        color: outlet.isActive
-                                            ? const Color(0xFF34D399)
-                                            : const Color(0xFFF87171),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
+                                  AppStatusBadge(
+                                    label: outlet.isActive ? 'AKTIF' : 'NONAKTIF',
+                                    color: outlet.isActive
+                                        ? AppColors.emerald
+                                        : AppColors.rose,
                                   ),
                                 ],
                               ),
@@ -352,9 +340,9 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                 Row(
                                   children: [
                                     const Icon(
-                                      Icons.place,
-                                      color: Color(0xFF64748B),
-                                      size: 16,
+                                      Icons.place_outlined,
+                                      color: AppColors.textMuted,
+                                      size: 18,
                                     ),
                                     const SizedBox(width: 6),
                                     Expanded(
@@ -369,8 +357,8 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                             )
                                             .join(', '),
                                         style: const TextStyle(
-                                          color: Color(0xFFCBD5E1),
-                                          fontSize: 13,
+                                          color: AppColors.textSecondary,
+                                          fontSize: 14,
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -381,34 +369,30 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                               ],
 
                               if (outlet.phone != null) ...[
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 6),
                                 Row(
                                   children: [
                                     const Icon(
-                                      Icons.phone,
-                                      color: Color(0xFF64748B),
-                                      size: 16,
+                                      Icons.phone_outlined,
+                                      color: AppColors.textMuted,
+                                      size: 18,
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
                                       outlet.phone!,
                                       style: const TextStyle(
-                                        color: Color(0xFF94A3B8),
-                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
+                                        fontSize: 13.5,
                                       ),
                                     ),
                                   ],
                                 ),
                               ],
 
-                              const SizedBox(height: 16),
-                              const Divider(
-                                color: Color(0xFF334155),
-                                height: 1,
-                              ),
+                              const SizedBox(height: 14),
+                              const Divider(color: AppColors.border, height: 1),
                               const SizedBox(height: 10),
 
-                              // Action Row
                               Row(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
@@ -417,17 +401,17 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                     const Row(
                                       children: [
                                         Icon(
-                                          Icons.check_circle,
-                                          color: Color(0xFF38BDF8),
-                                          size: 18,
+                                          Icons.check_circle_rounded,
+                                          color: AppColors.emerald,
+                                          size: 20,
                                         ),
                                         SizedBox(width: 6),
                                         Text(
                                           'Outlet Aktif Saat Ini',
                                           style: TextStyle(
-                                            color: Color(0xFF38BDF8),
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.emerald,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w800,
                                           ),
                                         ),
                                       ],
@@ -441,14 +425,12 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                           ? () => _selectActiveOutlet(outlet)
                                           : null,
                                       icon: const Icon(
-                                        Icons.radio_button_unchecked,
-                                        size: 16,
+                                        Icons.radio_button_unchecked_rounded,
+                                        size: 18,
                                       ),
                                       label: const Text('Pilih Sebagai Aktif'),
                                       style: TextButton.styleFrom(
-                                        foregroundColor: const Color(
-                                          0xFF38BDF8,
-                                        ),
+                                        foregroundColor: AppColors.emerald,
                                       ),
                                     ),
                                   Row(
@@ -460,12 +442,12 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                             : 'Aktifkan',
                                         icon: Icon(
                                           outlet.isActive
-                                              ? Icons.power_settings_new
-                                              : Icons.play_arrow,
+                                              ? Icons.power_settings_new_rounded
+                                              : Icons.play_arrow_rounded,
                                           color: outlet.isActive
-                                              ? const Color(0xFFF87171)
-                                              : const Color(0xFF34D399),
-                                          size: 20,
+                                              ? AppColors.rose
+                                              : AppColors.emerald,
+                                          size: 22,
                                         ),
                                         onPressed: () => _toggleStatus(outlet),
                                       ),
@@ -473,9 +455,9 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                         key: Key('edit_outlet_${outlet.id}'),
                                         tooltip: 'Edit Outlet',
                                         icon: const Icon(
-                                          Icons.edit,
-                                          color: Color(0xFF94A3B8),
-                                          size: 20,
+                                          Icons.edit_outlined,
+                                          color: AppColors.textSecondary,
+                                          size: 22,
                                         ),
                                         onPressed: () =>
                                             _openOutletForm(outlet),
@@ -519,12 +501,16 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
   late TextEditingController _cityController;
   late TextEditingController _provinceController;
   late TextEditingController _postalCodeController;
+  late TextEditingController _taxRateController;
+  late TextEditingController _serviceChargeController;
+  late TextEditingController _printerIpController;
+  late TextEditingController _printerPortController;
+  late TextEditingController _receiptFooterController;
 
   String? _timezone;
   bool _isActive = true;
   bool _isSubmitting = false;
 
-  // Operating hours state: map of day -> {closed: bool, open: String, close: String}
   final Map<String, Map<String, dynamic>> _schedule = {
     'monday': {'closed': false, 'open': '08:00', 'close': '22:00'},
     'tuesday': {'closed': false, 'open': '08:00', 'close': '22:00'},
@@ -546,6 +532,21 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
     _cityController = TextEditingController(text: o?.city ?? '');
     _provinceController = TextEditingController(text: o?.province ?? '');
     _postalCodeController = TextEditingController(text: o?.postalCode ?? '');
+    _taxRateController = TextEditingController(
+      text: o != null && o.taxRatePercent > 0 ? o.taxRatePercent.toString() : '',
+    );
+    _serviceChargeController = TextEditingController(
+      text: o != null && o.serviceChargePercent > 0
+          ? o.serviceChargePercent.toString()
+          : '',
+    );
+    _printerIpController = TextEditingController(text: o?.printerIp ?? '');
+    _printerPortController = TextEditingController(
+      text: o != null ? o.printerPort.toString() : '9100',
+    );
+    _receiptFooterController = TextEditingController(
+      text: o?.receiptFooter ?? '',
+    );
     _timezone = o?.timezone;
     _isActive = o?.isActive ?? true;
 
@@ -574,6 +575,11 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
     _cityController.dispose();
     _provinceController.dispose();
     _postalCodeController.dispose();
+    _taxRateController.dispose();
+    _serviceChargeController.dispose();
+    _printerIpController.dispose();
+    _printerPortController.dispose();
+    _receiptFooterController.dispose();
     super.dispose();
   }
 
@@ -603,6 +609,21 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
             : null,
         'timezone': _timezone,
         'operating_hours': _schedule,
+        'settings': {
+          if (widget.outlet?.settings != null) ...widget.outlet!.settings!,
+          'tax_rate_percent':
+              double.tryParse(_taxRateController.text.trim()) ?? 0.0,
+          'service_charge_percent':
+              double.tryParse(_serviceChargeController.text.trim()) ?? 0.0,
+          'printer_ip': _printerIpController.text.trim().isNotEmpty
+              ? _printerIpController.text.trim()
+              : null,
+          'printer_port':
+              int.tryParse(_printerPortController.text.trim()) ?? 9100,
+          'receipt_footer': _receiptFooterController.text.trim().isNotEmpty
+              ? _receiptFooterController.text.trim()
+              : null,
+        },
       };
 
       bool ok;
@@ -623,6 +644,7 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
           postalCode: payload['postal_code'] as String?,
           timezone: payload['timezone'] as String?,
           operatingHours: payload['operating_hours'] as Map<String, dynamic>?,
+          settings: payload['settings'] as Map<String, dynamic>?,
         );
       } else {
         payload['status'] = _isActive ? 'active' : 'inactive';
@@ -641,7 +663,7 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                   ? 'Outlet baru berhasil ditambahkan.'
                   : 'Outlet berhasil diperbarui.',
             ),
-            backgroundColor: const Color(0xFF059669),
+            backgroundColor: AppColors.emerald,
           ),
         );
       }
@@ -662,7 +684,7 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.85,
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
         ),
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -678,101 +700,101 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                     Text(
                       isEdit ? 'Edit Outlet' : 'Tambah Outlet Baru',
                       style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                     IconButton(
-                      icon: const Icon(Icons.close, color: Color(0xFF94A3B8)),
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: AppColors.textSecondary,
+                      ),
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
                 ),
+                const Divider(color: AppColors.border),
                 const SizedBox(height: 16),
 
-                // Name & Code
                 TextFormField(
                   key: const Key('outlet_form_name_input'),
                   controller: _nameController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: _inputDecoration('Nama Outlet *', Icons.store),
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                  decoration: _inputDecoration('Nama Outlet *', Icons.store_rounded),
                   validator: (val) => val == null || val.trim().isEmpty
                       ? 'Nama outlet wajib diisi.'
                       : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 TextFormField(
                   key: const Key('outlet_form_code_input'),
                   controller: _codeController,
-                  style: const TextStyle(color: Colors.white),
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
                   decoration: _inputDecoration(
                     'Kode Outlet (Contoh: PUSAT, CABANG01) *',
-                    Icons.tag,
+                    Icons.tag_rounded,
                   ),
                   validator: (val) => val == null || val.trim().isEmpty
                       ? 'Kode outlet wajib diisi.'
                       : null,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
-                // Phone
                 TextFormField(
                   key: const Key('outlet_form_phone_input'),
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
-                  style: const TextStyle(color: Colors.white),
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
                   decoration: _inputDecoration(
                     'Nomor Telepon Outlet',
-                    Icons.phone,
+                    Icons.phone_outlined,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
-                // Address
                 TextFormField(
                   key: const Key('outlet_form_address_input'),
                   controller: _addressLineController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: _inputDecoration('Alamat Lengkap', Icons.place),
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                  decoration: _inputDecoration('Alamat Lengkap', Icons.place_outlined),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(
                   children: [
                     Expanded(
                       child: TextFormField(
                         key: const Key('outlet_form_city_input'),
                         controller: _cityController,
-                        style: const TextStyle(color: Colors.white),
+                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
                         decoration: _inputDecoration(
                           'Kota',
-                          Icons.location_city,
+                          Icons.location_city_outlined,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: TextFormField(
                         key: const Key('outlet_form_province_input'),
                         controller: _provinceController,
-                        style: const TextStyle(color: Colors.white),
-                        decoration: _inputDecoration('Provinsi', Icons.map),
+                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                        decoration: _inputDecoration('Provinsi', Icons.map_outlined),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
 
-                // Timezone
                 DropdownButtonFormField<String?>(
                   key: const Key('outlet_form_timezone_dropdown'),
                   initialValue: _timezone,
                   isExpanded: true,
-                  dropdownColor: const Color(0xFF1E293B),
-                  style: const TextStyle(color: Colors.white),
+                  dropdownColor: AppColors.surface,
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
                   decoration: _inputDecoration(
                     'Zona Waktu (Opsional)',
-                    Icons.access_time,
+                    Icons.access_time_rounded,
                   ),
                   items: const [
                     DropdownMenuItem(
@@ -794,24 +816,105 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                   ],
                   onChanged: (val) => setState(() => _timezone = val),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 22),
 
-                // Operating Hours Section
+                const Text(
+                  'Pengaturan Pajak PB1, Service & Printer Thermal',
+                  style: TextStyle(
+                    color: AppColors.emerald,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        key: const Key('outlet_form_tax_input'),
+                        controller: _taxRateController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                        decoration: _inputDecoration(
+                          'PB1 Pajak (%)',
+                          Icons.percent_rounded,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        key: const Key('outlet_form_service_charge_input'),
+                        controller: _serviceChargeController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                        decoration: _inputDecoration(
+                          'Service Charge (%)',
+                          Icons.room_service_outlined,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        key: const Key('outlet_form_printer_ip_input'),
+                        controller: _printerIpController,
+                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                        decoration: _inputDecoration(
+                          'IP Thermal Printer (LAN)',
+                          Icons.print_outlined,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        key: const Key('outlet_form_printer_port_input'),
+                        controller: _printerPortController,
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                        decoration: _inputDecoration('Port', Icons.numbers),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const Key('outlet_form_receipt_footer_input'),
+                  controller: _receiptFooterController,
+                  maxLines: 2,
+                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 15.5),
+                  decoration: _inputDecoration(
+                    'Footer Struk Kasir (Opsional)',
+                    Icons.receipt_long_outlined,
+                  ),
+                ),
+                const SizedBox(height: 22),
+
                 const Text(
                   'Jam Operasional Mingguan',
                   style: TextStyle(
-                    color: Color(0xFF38BDF8),
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
+                    color: AppColors.emerald,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0F172A),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF334155)),
+                    color: AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.border),
                   ),
                   child: Column(
                     children: _schedule.entries.map((entry) {
@@ -834,19 +937,19 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                         child: Row(
                           children: [
                             SizedBox(
-                              width: 70,
+                              width: 72,
                               child: Text(
                                 dayLabels[dayKey] ?? dayKey,
                                 style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
                             Checkbox(
                               value: isClosed,
-                              activeColor: const Color(0xFFEF4444),
+                              activeColor: AppColors.rose,
                               onChanged: (val) {
                                 setState(() {
                                   dayData['closed'] = val ?? false;
@@ -856,25 +959,27 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                             const Text(
                               'Tutup',
                               style: TextStyle(
-                                color: Color(0xFF94A3B8),
-                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                                fontSize: 13,
                               ),
                             ),
                             const Spacer(),
-                            if (!isClosed) ...[
+                            if (!isClosed)
                               Text(
                                 '${dayData['open']} - ${dayData['close']}',
                                 style: const TextStyle(
-                                  color: Color(0xFF38BDF8),
-                                  fontSize: 12,
+                                  color: AppColors.emerald,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
                                 ),
-                              ),
-                            ] else
+                              )
+                            else
                               const Text(
                                 'Libur',
                                 style: TextStyle(
-                                  color: Color(0xFFEF4444),
-                                  fontSize: 12,
+                                  color: AppColors.rose,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                           ],
@@ -885,36 +990,37 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                 ),
                 const SizedBox(height: 24),
 
-                // Submit Button
-                ElevatedButton(
-                  key: const Key('outlet_form_submit_button'),
-                  onPressed: _isSubmitting ? null : _submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0284C7),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                SizedBox(
+                  height: 54,
+                  child: ElevatedButton(
+                    key: const Key('outlet_form_submit_button'),
+                    onPressed: _isSubmitting ? null : _submit,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.emerald,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
-                  ),
-                  child: _isSubmitting
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              Colors.white,
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            height: 22,
+                            width: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                Colors.white,
+                              ),
+                            ),
+                          )
+                        : Text(
+                            isEdit ? 'Perbarui Outlet' : 'Simpan Outlet',
+                            style: const TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
-                        )
-                      : Text(
-                          isEdit ? 'Perbarui Outlet' : 'Simpan Outlet',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                  ),
                 ),
               ],
             ),
@@ -927,17 +1033,25 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
   InputDecoration _inputDecoration(String label, IconData icon) {
     return InputDecoration(
       labelText: label,
-      labelStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-      prefixIcon: Icon(icon, color: const Color(0xFF94A3B8), size: 20),
+      labelStyle: const TextStyle(
+        color: AppColors.textSecondary,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w600,
+      ),
+      prefixIcon: Icon(icon, color: AppColors.emerald, size: 21),
       filled: true,
-      fillColor: const Color(0xFF0F172A),
+      fillColor: AppColors.surfaceElevated,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF334155)),
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppColors.borderStrong, width: 1.5),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF334155)),
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppColors.borderStrong, width: 1.5),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: AppColors.emerald, width: 2),
       ),
     );
   }

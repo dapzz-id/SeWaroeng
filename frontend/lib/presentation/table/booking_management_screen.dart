@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/table/table_models.dart';
 import '../../core/table/table_service.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 import 'floor_plan_canvas.dart';
 import 'floor_plan_editor_screen.dart';
 
@@ -82,6 +83,7 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
     final outlets = widget.tenantService.outlets;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Reservasi & Booking Meja'),
         actions: [
@@ -206,30 +208,37 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
 
     return Column(
       children: [
-        // Cinema Seat Status Legend Header
+        // Seat Status Legend Header
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          color: const Color(0xFF1E293B),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: const BoxDecoration(
+            color: AppColors.surface,
+            border: Border(
+              top: BorderSide(color: AppColors.border),
+              bottom: BorderSide(color: AppColors.border),
+            ),
+          ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _buildLegendItem(const Color(0xFF10B981), 'Tersedia (Bisa Dipilih)'),
+                _buildLegendItem(AppColors.emerald, 'Tersedia (Bisa Dipilih)'),
                 const SizedBox(width: 16),
-                _buildLegendItem(const Color(0xFFEF4444), 'Terisi (Dine-In)'),
+                _buildLegendItem(AppColors.rose, 'Terisi (Dine-In)'),
                 const SizedBox(width: 16),
-                _buildLegendItem(const Color(0xFFF59E0B), 'Sudah Dipesan'),
+                _buildLegendItem(AppColors.amberBright, 'Sudah Dipesan'),
                 const SizedBox(width: 16),
-                _buildLegendItem(const Color(0xFF38BDF8), 'Pilihan Anda'),
+                _buildLegendItem(AppColors.sky, 'Pilihan Anda'),
                 const SizedBox(width: 24),
                 OutlinedButton.icon(
                   onPressed: _openFloorPlanEditor,
-                  icon: const Icon(Icons.edit, size: 14),
+                  icon: const Icon(Icons.edit_rounded, size: 15),
                   label: const Text('Edit Denah'),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    foregroundColor: Colors.amber.shade300,
-                    side: BorderSide(color: Colors.amber.shade400),
+                    foregroundColor: AppColors.emerald,
+                    side: const BorderSide(color: AppColors.emerald),
                   ),
                 ),
               ],
@@ -280,16 +289,16 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
         Text(
           label,
           style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
+            color: AppColors.textPrimary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
     );
   }
 
-  /// Bottom action bar when a table is selected in the floor plan (like cinema seat selection)
+  /// Bottom action bar when a table is selected in the floor plan
   Widget _buildSelectedTableBookingBar() {
     final table = _selectedTableForBooking!;
     final isAvailable = table.isAvailable;
@@ -297,18 +306,12 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        border: const Border(
-          top: BorderSide(color: Color(0xFF38BDF8), width: 2),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(
+          top: BorderSide(color: AppColors.emerald, width: 2),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF38BDF8).withValues(alpha: 0.2),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        boxShadow: AppCardShadows.elevated,
       ),
       child: SafeArea(
         child: Row(
@@ -316,11 +319,17 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFF38BDF8)),
+                color: AppColors.emeraldSoft,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: AppColors.emerald.withValues(alpha: 0.4),
+                ),
               ),
-              child: const Icon(Icons.table_restaurant, color: Color(0xFF38BDF8), size: 28),
+              child: const Icon(
+                Icons.table_restaurant_rounded,
+                color: AppColors.emerald,
+                size: 28,
+              ),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -333,40 +342,25 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
                       Text(
                         table.name,
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: AppColors.textPrimary,
                           fontSize: 18,
-                          fontWeight: FontWeight.bold,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: isIndoor
-                              ? const Color(0xFF0284C7).withValues(alpha: 0.3)
-                              : const Color(0xFF059669).withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isIndoor ? const Color(0xFF38BDF8) : const Color(0xFF34D399),
-                          ),
-                        ),
-                        child: Text(
-                          isIndoor ? '❄️ INDOOR (AC)' : '🌿 OUTDOOR',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: isIndoor ? const Color(0xFFBAE6FD) : const Color(0xFFA7F3D0),
-                          ),
-                        ),
+                      AppStatusBadge(
+                        label: isIndoor ? 'INDOOR (AC)' : 'OUTDOOR',
+                        color: isIndoor ? AppColors.sky : AppColors.emerald,
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Kapasitas: ${table.capacity} Orang • Status: ${isAvailable ? "🟢 Siap Dipesan" : (table.isOccupied ? "🔴 Sedang Dipakai" : "🟠 Sudah Ada Reservasi")}',
-                    style: TextStyle(
-                      color: Colors.grey.shade400,
-                      fontSize: 13,
+                    'Kapasitas: ${table.capacity} Orang • Status: ${isAvailable ? "Siap Dipesan" : (table.isOccupied ? "Sedang Dipakai" : "Sudah Ada Reservasi")}',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ],
@@ -378,10 +372,12 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
               icon: const Icon(Icons.confirmation_num_outlined),
               label: Text(isAvailable ? 'Booking Meja Ini' : 'Reservasi Meja Ini'),
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF0284C7),
+                backgroundColor: AppColors.emerald,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
           ],
@@ -608,28 +604,36 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (chosenTable != null)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7).withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFF38BDF8)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.check_circle, color: Color(0xFF38BDF8), size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Meja Terpilih dari Denah: ${chosenTable.name} (${chosenTable.zone.toUpperCase()} - Kapasitas: ${chosenTable.capacity} Orang)',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      if (chosenTable != null)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.skySoft,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.sky),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                color: AppColors.sky,
+                                size: 20,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Meja Terpilih dari Denah: ${chosenTable.name} (${chosenTable.zone.toUpperCase()} - Kapasitas: ${chosenTable.capacity} Orang)',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                    color: AppColors.skyDark,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
                     TextField(
                       controller: nameCtrl,
                       decoration: const InputDecoration(labelText: 'Nama Pelanggan *', isDense: true),

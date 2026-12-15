@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/inventory/inventory_models.dart';
 import '../../core/inventory/inventory_service.dart';
+import '../../core/theme/app_theme.dart';
 import 'inventory_movement_history_screen.dart';
 import 'stock_adjustment_dialog.dart';
 import 'stock_opname_screen.dart';
@@ -207,6 +208,7 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text('Manajemen Inventory & Stok'),
         actions: [
@@ -222,7 +224,7 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
         onPressed: _openCreateItemDialog,
         icon: const Icon(Icons.add),
         label: const Text('Tambah Barang'),
-        backgroundColor: const Color(0xFF6366F1),
+        backgroundColor: AppColors.emerald,
         foregroundColor: Colors.white,
       ),
       body: ListenableBuilder(
@@ -398,21 +400,21 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
                             hintText: 'Cari barang atau SKU...',
                             prefixIcon: const Icon(Icons.search),
                             filled: true,
-                            fillColor: Colors.white,
+                            fillColor: AppColors.surface,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 12,
                             ),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: Colors.grey.shade300,
+                              borderSide: const BorderSide(
+                                color: AppColors.border,
                               ),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: Colors.grey.shade300,
+                              borderSide: const BorderSide(
+                                color: AppColors.border,
                               ),
                             ),
                           ),
@@ -571,10 +573,10 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
                                   Container(
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
-                                      color: Colors.grey.shade50,
+                                      color: AppColors.canvas,
                                       borderRadius: BorderRadius.circular(8),
                                       border: Border.all(
-                                        color: Colors.grey.shade200,
+                                        color: AppColors.border,
                                       ),
                                     ),
                                     child: Row(
@@ -585,29 +587,29 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
                                           label: 'Fisik (On Hand)',
                                           value:
                                               '${item.effectiveOnHand} ${item.baseUnit}',
-                                          color: Colors.black87,
+                                          color: AppColors.textPrimary,
                                         ),
                                         Container(
                                           height: 30,
                                           width: 1,
-                                          color: Colors.grey.shade300,
+                                          color: AppColors.border,
                                         ),
                                         _QuantityColumn(
                                           label: 'Dicadangkan',
                                           value:
                                               '${item.effectiveReserved} ${item.baseUnit}',
-                                          color: Colors.orange.shade800,
+                                          color: AppColors.amber,
                                         ),
                                         Container(
                                           height: 30,
                                           width: 1,
-                                          color: Colors.grey.shade300,
+                                          color: AppColors.border,
                                         ),
                                         _QuantityColumn(
                                           label: 'Tersedia Jual',
                                           value:
                                               '${item.effectiveAvailable} ${item.baseUnit}',
-                                          color: Colors.green.shade700,
+                                          color: AppColors.emerald,
                                         ),
                                       ],
                                     ),

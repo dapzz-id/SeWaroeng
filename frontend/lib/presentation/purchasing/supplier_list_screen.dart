@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/purchasing/purchasing_models.dart';
 import '../../core/purchasing/purchasing_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class SupplierListScreen extends StatefulWidget {
   final PurchasingService purchasingService;
@@ -56,12 +57,12 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: const Color(0xFF1E293B),
+          backgroundColor: AppColors.surface,
           title: Text(
             supplier == null ? 'Tambah Supplier Baru' : 'Edit Supplier',
             style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w800,
             ),
           ),
           content: SingleChildScrollView(
@@ -73,69 +74,62 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                   if (supplier == null) ...[
                     TextField(
                       controller: codeController,
-                      style: const TextStyle(color: Colors.white),
+                      style: const TextStyle(color: AppColors.textPrimary),
                       decoration: const InputDecoration(
                         labelText: 'Kode Supplier * (e.g. SUP-KOPI)',
-                        labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                       ),
                     ),
                     const SizedBox(height: 12),
                   ],
                   TextField(
                     controller: nameController,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Nama Supplier / Usaha *',
-                      labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: contactController,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Nama Kontak (Sales/PIC)',
-                      labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: phoneController,
                     keyboardType: TextInputType.phone,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Nomor Telepon / WhatsApp',
-                      labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: emailController,
                     keyboardType: TextInputType.emailAddress,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Email',
-                      labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: addressController,
                     maxLines: 2,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Alamat',
-                      labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: notesController,
                     maxLines: 2,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Catatan Khusus',
-                      labelStyle: TextStyle(color: Color(0xFF94A3B8)),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -143,13 +137,19 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                     children: [
                       const Text(
                         'Status:',
-                        style: TextStyle(color: Color(0xFF94A3B8)),
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       const SizedBox(width: 16),
                       DropdownButton<String>(
                         value: status,
-                        dropdownColor: const Color(0xFF1E293B),
-                        style: const TextStyle(color: Colors.white),
+                        dropdownColor: AppColors.surface,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
                         items: const [
                           DropdownMenuItem(
                             value: 'active',
@@ -175,15 +175,13 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text(
-                'Batal',
-                style: TextStyle(color: Color(0xFF94A3B8)),
-              ),
+              child: const Text('Batal'),
             ),
             ElevatedButton(
               key: const Key('save_supplier_button'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0284C7),
+                backgroundColor: AppColors.emerald,
+                foregroundColor: Colors.white,
               ),
               onPressed: () async {
                 final name = nameController.text.trim();
@@ -239,10 +237,7 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                   _loadSuppliers();
                 }
               },
-              child: const Text(
-                'Simpan',
-                style: TextStyle(color: Colors.white),
-              ),
+              child: const Text('Simpan'),
             ),
           ],
         ),
@@ -253,28 +248,32 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text(
           'Daftar Supplier / Vendor',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
         actions: [
           IconButton(
             key: const Key('refresh_suppliers_button'),
-            icon: const Icon(Icons.refresh, color: Colors.white),
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.emerald),
             onPressed: _loadSuppliers,
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         key: const Key('add_supplier_button'),
-        backgroundColor: const Color(0xFF0284C7),
-        icon: const Icon(Icons.add, color: Colors.white),
+        backgroundColor: AppColors.emerald,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
         label: const Text(
           'Tambah Supplier',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         onPressed: () => _showAddEditSupplierDialog(),
       ),
@@ -282,25 +281,24 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            color: const Color(0xFF1E293B),
+            color: AppColors.surface,
             child: Row(
               children: [
                 Expanded(
                   child: TextField(
                     controller: _searchController,
-                    style: const TextStyle(color: Colors.white),
+                    style: const TextStyle(color: AppColors.textPrimary),
                     decoration: InputDecoration(
                       hintText: 'Cari nama atau kode supplier...',
-                      hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
                       prefixIcon: const Icon(
-                        Icons.search,
-                        color: Color(0xFF94A3B8),
+                        Icons.search_rounded,
+                        color: AppColors.emerald,
                       ),
                       filled: true,
-                      fillColor: const Color(0xFF0F172A),
+                      fillColor: AppColors.surfaceElevated,
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide.none,
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: AppColors.border),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -312,8 +310,11 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                 const SizedBox(width: 12),
                 DropdownButton<String>(
                   value: _selectedStatus,
-                  dropdownColor: const Color(0xFF1E293B),
-                  style: const TextStyle(color: Colors.white),
+                  dropdownColor: AppColors.surface,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
                   items: const [
                     DropdownMenuItem(value: 'all', child: Text('Semua Status')),
                     DropdownMenuItem(
@@ -335,13 +336,16 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
               ],
             ),
           ),
+          const Divider(height: 1, color: AppColors.border),
           Expanded(
             child: AnimatedBuilder(
               animation: widget.purchasingService,
               builder: (context, _) {
                 if (widget.purchasingService.isLoading &&
                     widget.purchasingService.suppliers.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Center(
+                    child: CircularProgressIndicator(color: AppColors.emerald),
+                  );
                 }
 
                 final suppliers = widget.purchasingService.suppliers;
@@ -349,93 +353,85 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                   return const Center(
                     child: Text(
                       'Belum ada supplier yang terdaftar',
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 16),
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   );
                 }
 
                 return ListView.separated(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                   itemCount: suppliers.length,
                   separatorBuilder: (context, index) =>
                       const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     final supplier = suppliers[index];
-                    return Card(
-                      color: const Color(0xFF1E293B),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: const BorderSide(color: Color(0xFF334155)),
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.border),
+                        boxShadow: AppCardShadows.soft,
                       ),
                       child: ListTile(
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
+                          horizontal: 18,
+                          vertical: 10,
                         ),
                         title: Row(
                           children: [
-                            Text(
-                              supplier.name,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
+                            Flexible(
+                              child: Text(
+                                supplier.name,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16.5,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: supplier.isActive
-                                    ? Colors.green.withValues(alpha: 0.2)
-                                    : Colors.red.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                supplier.isActive ? 'Aktif' : 'Non-Aktif',
-                                style: TextStyle(
-                                  color: supplier.isActive
-                                      ? Colors.green
-                                      : Colors.red,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                            AppStatusBadge(
+                              label: supplier.isActive ? 'Aktif' : 'Non-Aktif',
+                              color: supplier.isActive
+                                  ? AppColors.emerald
+                                  : AppColors.rose,
                             ),
                           ],
                         ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 6),
                             Text(
                               'Kode: ${supplier.code}',
                               style: const TextStyle(
-                                color: Color(0xFF38BDF8),
-                                fontSize: 13,
+                                color: AppColors.sky,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             if (supplier.contactName != null ||
                                 supplier.phone != null) ...[
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 3),
                               Text(
                                 'PIC: ${supplier.contactName ?? "-"} | Telp: ${supplier.phone ?? "-"}',
                                 style: const TextStyle(
-                                  color: Color(0xFF94A3B8),
-                                  fontSize: 13,
+                                  color: AppColors.textSecondary,
+                                  fontSize: 13.5,
                                 ),
                               ),
                             ],
                             if (supplier.address != null) ...[
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 3),
                               Text(
                                 supplier.address!,
                                 style: const TextStyle(
-                                  color: Color(0xFF64748B),
-                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                  fontSize: 13,
                                 ),
                               ),
                             ],
@@ -443,8 +439,8 @@ class _SupplierListScreenState extends State<SupplierListScreen> {
                         ),
                         trailing: IconButton(
                           icon: const Icon(
-                            Icons.edit,
-                            color: Color(0xFF38BDF8),
+                            Icons.edit_outlined,
+                            color: AppColors.emerald,
                           ),
                           onPressed: () => _showAddEditSupplierDialog(supplier),
                         ),

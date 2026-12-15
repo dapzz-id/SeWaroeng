@@ -12,6 +12,9 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Ensure btree_gist extension is installed for EXCLUDE USING gist constraints on UUID + tstzrange
+        DB::statement('CREATE EXTENSION IF NOT EXISTS btree_gist;');
+
         // 0. Add composite unique constraint to outlets so composite foreign keys can reference it
         DB::statement('ALTER TABLE outlets ADD CONSTRAINT outlets_tenant_id_id_unique UNIQUE (tenant_id, id);');
 

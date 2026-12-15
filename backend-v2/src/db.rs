@@ -1,0 +1,78 @@
+use crate::error::AppError;
+use serde_json::Value;
+use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
+use std::time::Duration;
+use uuid::Uuid;
+
+pub async fn create_pg_pool(database_url: &str, max_connections: u32) -> Result<PgPool, sqlx::Error> {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(8))
+        .connect(database_url)
+        .await
+}
+
+/// Begins a PostgreSQL transaction scoped to a tenant (`app.current_tenant_id`)
+/// so `FORCE ROW LEVEL SECURITY` policies authorize only that tenant's rows.
+pub async fn begin_tenant_tx<'a>(
+    pool: &'a PgPool,
+    tenant_id: Uuid,
+) -> Result<Transaction<'a, Postgres>, AppError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('app.current_tenant_id', $1, true)")
+        .bind(tenant_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+/// Begins a PostgreSQL transaction with `app.is_platform_context = 'true'` for
+/// Superadmin cross-tenant subscription management queries.
+pub async fn begin_platform_tx<'a>(
+    pool: &'a PgPool,
+) -> Result<Transaction<'a, Postgres>, AppError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('app.is_platform_context', 'true', true)")
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
+pub async fn write_audit_log(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Option<Uuid>,
+    actor_user_id: Option<Uuid>,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<Uuid>,
+    before: Option<Value>,
+    after: Option<Value>,
+    request_id: Option<&str>,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<(), AppError> {
+    sqlx::query(
+        r#"
+        INSERT INTO audit_logs (
+            id, tenant_id, actor_user_id, action, entity_type, entity_id,
+            before, after, request_id, ip_address, user_agent, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
+        "#,
+    )
+    .bind(Uuid::now_v7())
+    .bind(tenant_id)
+    .bind(actor_user_id)
+    .bind(action)
+    .bind(entity_type)
+    .bind(entity_id)
+    .bind(before)
+    .bind(after)
+    .bind(request_id)
+    .bind(ip_address)
+    .bind(user_agent)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(())
+}

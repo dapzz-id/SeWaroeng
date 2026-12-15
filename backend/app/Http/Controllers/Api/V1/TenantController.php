@@ -93,7 +93,7 @@ class TenantController extends Controller
     {
         $user = $request->user();
 
-        $memberships = UserTenantMembership::with(['tenant', 'role'])
+        $memberships = UserTenantMembership::with(['tenant', 'role.permissions'])
             ->where('user_id', $user->id)
             ->where('status', 'active')
             ->whereHas('tenant', fn ($q) => $q->where('is_active', true))
@@ -110,7 +110,11 @@ class TenantController extends Controller
                 'status' => $t->status,
                 'currency' => $t->currency,
                 'timezone' => $t->timezone,
+                'settings' => $t->settings ?? [],
                 'role' => $m->role?->slug ?? 'member',
+                'outlet_access' => $m->outlet_access,
+                'assigned_outlet_ids' => $m->assigned_outlet_ids ?? [],
+                'permissions' => $m->resolveEffectivePermissions(),
             ];
         });
 
@@ -124,7 +128,7 @@ class TenantController extends Controller
     {
         $user = $request->user();
 
-        $membership = UserTenantMembership::with(['tenant', 'role'])
+        $membership = UserTenantMembership::with(['tenant', 'role.permissions'])
             ->where('user_id', $user->id)
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
@@ -178,11 +182,15 @@ class TenantController extends Controller
             'longitude' => $tenant->longitude,
             'currency' => $tenant->currency,
             'timezone' => $tenant->timezone,
+            'settings' => $tenant->settings ?? [],
             'role' => $membership->role?->slug,
+            'permissions' => $membership->resolveEffectivePermissions(),
             'membership' => [
                 'id' => $membership->id,
                 'role' => $membership->role?->slug,
                 'outlet_access' => $membership->outlet_access,
+                'assigned_outlet_ids' => $membership->assigned_outlet_ids ?? [],
+                'permissions' => $membership->resolveEffectivePermissions(),
             ],
             'outlets' => $outlets,
         ]);
@@ -195,7 +203,7 @@ class TenantController extends Controller
     {
         $user = $request->user();
 
-        $membership = UserTenantMembership::with(['tenant', 'role'])
+        $membership = UserTenantMembership::with(['tenant', 'role.permissions'])
             ->where('user_id', $user->id)
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
@@ -244,6 +252,9 @@ class TenantController extends Controller
             'timezone' => ['sometimes', 'required', 'string', 'max:50', Rule::in(DateTimeZone::listIdentifiers())],
             'status' => ['sometimes', 'required', 'string', Rule::in(['active', 'suspended', 'archived'])],
             'slug' => ['sometimes', 'required', 'string', 'min:2', 'max:100'],
+            'settings' => ['sometimes', 'nullable', 'array'],
+            'settings.enabled_modules' => ['sometimes', 'array'],
+            'settings.enabled_modules.*' => ['boolean'],
         ]);
 
         // Status change is restricted strictly to Owner
@@ -283,8 +294,21 @@ class TenantController extends Controller
             'name', 'slug', 'business_type', 'phone', 'email', 'description',
             'address_line', 'city', 'province', 'postal_code', 'country_code',
             'latitude', 'longitude', 'currency', 'timezone', 'status', 'is_active',
+            'settings',
         ];
         $updateData = array_intersect_key($validated, array_flip($allowedFields));
+
+        if (isset($updateData['settings']) && is_array($updateData['settings'])) {
+            $existingSettings = is_array($tenant->settings) ? $tenant->settings : [];
+            $incomingSettings = $updateData['settings'];
+            if (isset($incomingSettings['enabled_modules']) && is_array($incomingSettings['enabled_modules'])) {
+                $existingModules = is_array($existingSettings['enabled_modules'] ?? null)
+                    ? $existingSettings['enabled_modules']
+                    : [];
+                $incomingSettings['enabled_modules'] = array_merge($existingModules, $incomingSettings['enabled_modules']);
+            }
+            $updateData['settings'] = array_merge($existingSettings, $incomingSettings);
+        }
 
         $before = array_intersect_key($tenant->toArray(), $updateData);
         $tenant->update($updateData);
@@ -328,6 +352,7 @@ class TenantController extends Controller
                 'longitude' => $tenant->longitude,
                 'currency' => $tenant->currency,
                 'timezone' => $tenant->timezone,
+                'settings' => $tenant->settings ?? [],
             ],
             message: 'Business profile updated successfully.'
         );

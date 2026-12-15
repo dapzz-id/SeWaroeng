@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/table/table_models.dart';
+import '../../core/theme/app_theme.dart';
 
 class FloorPlanCanvas extends StatefulWidget {
   final FloorPlanData floorPlan;
@@ -71,7 +72,7 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
     final canvasHeight = _localPlan.canvasHeight;
 
     return Container(
-      color: const Color(0xFF0F172A), // Dark slate theme
+      color: const Color(0xFFEEF3F0),
       child: InteractiveViewer(
         transformationController: _transformController,
         constrained: false,
@@ -84,19 +85,16 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
           height: canvasHeight,
           child: Stack(
             children: [
-              // Grid Dot Architectural Background
               Positioned.fill(
                 child: CustomPaint(
                   painter: _GridBackgroundPainter(),
                 ),
               ),
 
-              // 1. Zones (Area Indoor, Outdoor, etc.)
               ..._localPlan.elements
                   .where((e) => e.type == 'zone')
                   .map((zone) => _buildZoneWidget(zone)),
 
-              // 2. Base Walls (Lines)
               Positioned.fill(
                 child: CustomPaint(
                   painter: _WallsPainter(
@@ -105,18 +103,15 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
                 ),
               ),
 
-              // 2b. Interactive Wall Handles & Controls (Editor Mode only)
               if (widget.isEditor)
                 ..._localPlan.elements
                     .where((e) => e.type == 'wall')
                     .map((wall) => _buildInteractiveWallControls(wall)),
 
-              // 3. Text Landmarks (Kasir, Pintu, Panggung)
               ..._localPlan.elements
                   .where((e) => e.type == 'text')
                   .map((txt) => _buildTextLandmarkWidget(txt)),
 
-              // 4. Tables with Cinema-style seat visualization
               ..._localTables.map((table) => _buildTableWidget(table)),
             ],
           ),
@@ -140,13 +135,13 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
       child: Container(
         decoration: BoxDecoration(
           color: isOutdoor
-              ? const Color(0xFF064E3B).withValues(alpha: 0.22)
-              : const Color(0xFF1E293B).withValues(alpha: 0.35),
-          borderRadius: BorderRadius.circular(16),
+              ? AppColors.emeraldSoft.withValues(alpha: 0.65)
+              : Colors.white.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(
             color: isOutdoor
-                ? const Color(0xFF10B981).withValues(alpha: 0.4)
-                : const Color(0xFF38BDF8).withValues(alpha: 0.35),
+                ? AppColors.emerald.withValues(alpha: 0.45)
+                : AppColors.sky.withValues(alpha: 0.4),
             width: 2,
             strokeAlign: BorderSide.strokeAlignInside,
           ),
@@ -157,24 +152,18 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               decoration: BoxDecoration(
-                color: isOutdoor
-                    ? const Color(0xFF065F46).withValues(alpha: 0.8)
-                    : const Color(0xFF0F172A).withValues(alpha: 0.8),
+                color: isOutdoor ? AppColors.emerald : AppColors.sky,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isOutdoor ? const Color(0xFF34D399) : const Color(0xFF38BDF8),
-                  width: 1,
-                ),
               ),
               child: Text(
                 zone.label ?? 'Area',
-                style: TextStyle(
-                  color: isOutdoor ? const Color(0xFF6EE7B7) : const Color(0xFFBAE6FD),
-                  fontWeight: FontWeight.bold,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w800,
                   fontSize: 12,
-                  letterSpacing: 0.5,
+                  letterSpacing: 0.4,
                 ),
               ),
             ),
@@ -184,7 +173,6 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
     );
   }
 
-  /// 🧱 Interactive Controls for Walls/Dividers (Move center, resize start/end endpoints)
   Widget _buildInteractiveWallControls(FloorPlanElement wall) {
     final x1 = wall.x1 ?? 0;
     final y1 = wall.y1 ?? 0;
@@ -193,12 +181,11 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
     final midX = (x1 + x2) / 2;
     final midY = (y1 + y2) / 2;
 
-    const handleRadius = 14.0;
-    const centerBtnSize = 32.0;
+    const handleRadius = 16.0;
+    const centerBtnSize = 34.0;
 
     return Stack(
       children: [
-        // 1. Center Move & Edit Button (Drags entire wall, tap to edit/delete)
         Positioned(
           left: midX - (centerBtnSize / 2),
           top: midY - (centerBtnSize / 2),
@@ -232,19 +219,16 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               width: centerBtnSize,
               height: centerBtnSize,
               decoration: BoxDecoration(
-                color: const Color(0xFF0F172A),
+                color: Colors.white,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.amber, width: 2),
-                boxShadow: const [
-                  BoxShadow(color: Colors.amberAccent, blurRadius: 8, spreadRadius: 1),
-                ],
+                border: Border.all(color: AppColors.emerald, width: 2),
+                boxShadow: AppCardShadows.soft,
               ),
-              child: const Icon(Icons.open_with, color: Colors.amber, size: 16),
+              child: const Icon(Icons.open_with, color: AppColors.emerald, size: 17),
             ),
           ),
         ),
 
-        // 2. Endpoint 1 Handle (Drags start position of wall)
         Positioned(
           left: x1 - (handleRadius / 2),
           top: y1 - (handleRadius / 2),
@@ -271,18 +255,15 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               width: handleRadius,
               height: handleRadius,
               decoration: BoxDecoration(
-                color: Colors.amber.shade400,
+                color: AppColors.amberBright,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.black, width: 2),
-                boxShadow: const [
-                  BoxShadow(color: Colors.black54, blurRadius: 4),
-                ],
+                border: Border.all(color: Colors.white, width: 2),
+                boxShadow: AppCardShadows.soft,
               ),
             ),
           ),
         ),
 
-        // 3. Endpoint 2 Handle (Drags end position of wall)
         Positioned(
           left: x2 - (handleRadius / 2),
           top: y2 - (handleRadius / 2),
@@ -309,12 +290,10 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               width: handleRadius,
               height: handleRadius,
               decoration: BoxDecoration(
-                color: Colors.amber.shade400,
+                color: AppColors.amberBright,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.black, width: 2),
-                boxShadow: const [
-                  BoxShadow(color: Colors.black54, blurRadius: 4),
-                ],
+                border: Border.all(color: Colors.white, width: 2),
+                boxShadow: AppCardShadows.soft,
               ),
             ),
           ),
@@ -326,7 +305,7 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
   Widget _buildTextLandmarkWidget(FloorPlanElement txt) {
     final x = txt.x ?? 50;
     final y = txt.y ?? 50;
-    final fontSize = txt.fontSize ?? 13.0;
+    final fontSize = txt.fontSize ?? 13.5;
 
     return Positioned(
       left: x,
@@ -363,21 +342,15 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               }
             : null,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: const Color(0xFF1E293B).withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(8),
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: widget.isEditor ? Colors.amber : const Color(0xFF475569),
-              width: 1,
+              color: widget.isEditor ? AppColors.amberBright : AppColors.borderStrong,
+              width: 1.5,
             ),
-            boxShadow: const [
-              BoxShadow(
-                color: Colors.black38,
-                blurRadius: 6,
-                offset: Offset(0, 2),
-              ),
-            ],
+            boxShadow: AppCardShadows.soft,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -385,14 +358,14 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               Text(
                 txt.label ?? '',
                 style: TextStyle(
-                  color: const Color(0xFFE2E8F0),
-                  fontWeight: FontWeight.w600,
+                  color: AppColors.textPrimary,
+                  fontWeight: FontWeight.w700,
                   fontSize: fontSize,
                 ),
               ),
               if (widget.isEditor) ...[
-                const SizedBox(width: 4),
-                const Icon(Icons.edit, size: 12, color: Colors.amber),
+                const SizedBox(width: 6),
+                const Icon(Icons.edit_rounded, size: 13, color: AppColors.amber),
               ],
             ],
           ),
@@ -407,23 +380,28 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
 
     Color statusColor;
     Color statusBgColor;
+    Color textColor;
     String statusText;
 
     if (!table.isActive) {
-      statusColor = const Color(0xFF64748B);
-      statusBgColor = const Color(0xFF334155);
+      statusColor = AppColors.borderStrong;
+      statusBgColor = AppColors.surfaceElevated;
+      textColor = AppColors.textMuted;
       statusText = 'Nonaktif';
     } else if (table.isOccupied) {
-      statusColor = const Color(0xFFEF4444);
-      statusBgColor = const Color(0xFF7F1D1D);
+      statusColor = AppColors.rose;
+      statusBgColor = AppColors.roseSoft;
+      textColor = const Color(0xFF7F1D1D);
       statusText = 'Terisi';
     } else if (table.isReserved) {
-      statusColor = const Color(0xFFF59E0B);
-      statusBgColor = const Color(0xFF78350F);
+      statusColor = AppColors.amberBright;
+      statusBgColor = AppColors.amberSoft;
+      textColor = const Color(0xFF78350F);
       statusText = 'Dipesan';
     } else {
-      statusColor = const Color(0xFF10B981);
-      statusBgColor = const Color(0xFF064E3B);
+      statusColor = AppColors.emerald;
+      statusBgColor = AppColors.emeraldSoft;
+      textColor = AppColors.emeraldDark;
       statusText = 'Tersedia';
     }
 
@@ -467,34 +445,36 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
         },
         child: Container(
           decoration: BoxDecoration(
-            color: isSelected
-                ? const Color(0xFF0284C7).withValues(alpha: 0.9)
-                : statusBgColor.withValues(alpha: 0.8),
+            color: isSelected ? AppColors.sky : statusBgColor,
             shape: isCircle ? BoxShape.circle : BoxShape.rectangle,
-            borderRadius: isCircle ? null : BorderRadius.circular(12),
+            borderRadius: isCircle ? null : BorderRadius.circular(14),
             border: Border.all(
               color: isSelected
-                  ? const Color(0xFF38BDF8)
+                  ? AppColors.skyDark
                   : isEditor
-                      ? Colors.amber.shade400
+                      ? AppColors.amberBright
                       : statusColor,
               width: isSelected ? 3 : 2,
             ),
             boxShadow: [
               BoxShadow(
-                color: (isSelected ? const Color(0xFF38BDF8) : statusColor)
-                    .withValues(alpha: isSelected ? 0.6 : 0.25),
-                blurRadius: isSelected ? 12 : 6,
-                spreadRadius: isSelected ? 2 : 0,
+                color: (isSelected ? AppColors.sky : statusColor)
+                    .withValues(alpha: isSelected ? 0.35 : 0.18),
+                blurRadius: isSelected ? 14 : 8,
+                offset: const Offset(0, 3),
               ),
             ],
           ),
           child: Stack(
             children: [
-              // Chair Notches (decorative realistic restaurant layout look)
-              ..._buildChairs(table.capacity, width, height, isCircle, statusColor),
+              ..._buildChairs(
+                table.capacity,
+                width,
+                height,
+                isCircle,
+                isSelected ? Colors.white : statusColor,
+              ),
 
-              // Center table label & status
               Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -507,40 +487,46 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: isCircle ? 12 : 13,
+                          color: isSelected ? Colors.white : AppColors.textPrimary,
+                          fontWeight: FontWeight.w800,
+                          fontSize: isCircle ? 12.5 : 13.5,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.person, size: 11, color: Colors.grey.shade300),
+                          Icon(
+                            Icons.person,
+                            size: 12,
+                            color: isSelected ? Colors.white : textColor,
+                          ),
                           const SizedBox(width: 2),
                           Text(
                             '${table.capacity}',
                             style: TextStyle(
-                              color: Colors.grey.shade300,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                              color: isSelected ? Colors.white : textColor,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.25),
-                          borderRadius: BorderRadius.circular(4),
+                          color: isSelected
+                              ? Colors.white.withValues(alpha: 0.22)
+                              : statusColor.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          isEditor ? 'Drag' : statusText,
+                          isEditor ? 'Geser' : statusText,
                           style: TextStyle(
-                            color: isEditor ? Colors.amber.shade200 : statusColor,
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
+                            color: isSelected ? Colors.white : textColor,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
@@ -554,12 +540,12 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
                   top: 4,
                   right: 4,
                   child: Container(
-                    padding: const EdgeInsets.all(2),
+                    padding: const EdgeInsets.all(3),
                     decoration: const BoxDecoration(
-                      color: Color(0xFF38BDF8),
+                      color: Colors.white,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.check, size: 12, color: Colors.black),
+                    child: const Icon(Icons.check, size: 12, color: AppColors.skyDark),
                   ),
                 ),
             ],
@@ -573,7 +559,6 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
     final chairs = <Widget>[];
     const chairSize = 6.0;
 
-    // Subtle chair dots along table boundary
     if (isCircle) {
       for (int i = 0; i < capacity; i++) {
         final angle = (2 * math.pi / capacity) * i;
@@ -588,7 +573,7 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               width: chairSize,
               height: chairSize,
               decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.4),
+                color: color.withValues(alpha: 0.45),
                 shape: BoxShape.circle,
               ),
             ),
@@ -596,11 +581,9 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
         );
       }
     } else {
-      // Top and bottom chairs
       final sideCount = math.max(1, capacity ~/ 2);
       for (int i = 0; i < sideCount; i++) {
         final cx = ((w - 16) / (sideCount + 1)) * (i + 1) + 8 - (chairSize / 2);
-        // Top chair
         chairs.add(
           Positioned(
             left: cx,
@@ -609,13 +592,12 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               width: chairSize,
               height: chairSize,
               decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.4),
+                color: color.withValues(alpha: 0.45),
                 shape: BoxShape.circle,
               ),
             ),
           ),
         );
-        // Bottom chair
         chairs.add(
           Positioned(
             left: cx,
@@ -624,7 +606,7 @@ class _FloorPlanCanvasState extends State<FloorPlanCanvas> {
               width: chairSize,
               height: chairSize,
               decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.4),
+                color: color.withValues(alpha: 0.45),
                 shape: BoxShape.circle,
               ),
             ),
@@ -641,13 +623,13 @@ class _GridBackgroundPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final dotPaint = Paint()
-      ..color = const Color(0xFF334155).withValues(alpha: 0.35)
+      ..color = const Color(0xFFB8C7BF)
       ..strokeWidth = 1.5;
 
     const step = 24.0;
     for (double x = 0; x < size.width; x += step) {
       for (double y = 0; y < size.height; y += step) {
-        canvas.drawCircle(Offset(x, y), 1.0, dotPaint);
+        canvas.drawCircle(Offset(x, y), 1.1, dotPaint);
       }
     }
   }
@@ -671,16 +653,15 @@ class _WallsPainter extends CustomPainter {
       final thickness = wall.thickness ?? 6.0;
 
       final paint = Paint()
-        ..color = const Color(0xFF64748B)
+        ..color = const Color(0xFF3E524C)
         ..strokeWidth = thickness
         ..strokeCap = StrokeCap.round;
 
-      // Glow shadow
       final shadowPaint = Paint()
-        ..color = Colors.black45
-        ..strokeWidth = thickness + 4
+        ..color = const Color(0x220F1F1C)
+        ..strokeWidth = thickness + 3
         ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
 
       canvas.drawLine(Offset(x1, y1), Offset(x2, y2), shadowPaint);
       canvas.drawLine(Offset(x1, y1), Offset(x2, y2), paint);

@@ -125,3 +125,108 @@ class NormalizedPaymentResponse {
     );
   }
 }
+
+class SalePaymentRecord {
+  final String id;
+  final String saleId;
+  final String referenceNumber;
+  final String status;
+  final int amountMinor;
+  final String currency;
+  final String method;
+  final String provider;
+  final String? providerPaymentId;
+  final NormalizedPaymentResponse? instructions;
+  final DateTime? paidAt;
+
+  const SalePaymentRecord({
+    required this.id,
+    required this.saleId,
+    required this.referenceNumber,
+    required this.status,
+    required this.amountMinor,
+    required this.currency,
+    required this.method,
+    required this.provider,
+    this.providerPaymentId,
+    this.instructions,
+    this.paidAt,
+  });
+
+  bool get isSucceeded => status == 'succeeded';
+  bool get isPendingOrProcessing => status == 'pending' || status == 'processing';
+
+  factory SalePaymentRecord.fromJson(Map<String, dynamic> json) {
+    Map<String, dynamic>? latestPayload;
+    final attempts = json['attempts'] as List<dynamic>?;
+    if (attempts != null && attempts.isNotEmpty) {
+      final last = attempts.last;
+      if (last is Map<String, dynamic> && last['response_payload'] is Map<String, dynamic>) {
+        latestPayload = last['response_payload'] as Map<String, dynamic>;
+      }
+    }
+    if (latestPayload == null && json['metadata'] is Map<String, dynamic>) {
+      latestPayload = json['metadata'] as Map<String, dynamic>;
+    }
+
+    final status = json['status'] as String? ?? 'pending';
+    final providerRef = json['provider_payment_id'] as String?;
+
+    return SalePaymentRecord(
+      id: json['id'] as String? ?? '',
+      saleId: json['sale_id'] as String? ?? '',
+      referenceNumber: json['reference_number'] as String? ?? '',
+      status: status,
+      amountMinor: (json['amount_minor'] as num?)?.toInt() ?? 0,
+      currency: json['currency'] as String? ?? 'IDR',
+      method: json['method'] as String? ?? 'cash',
+      provider: json['provider'] as String? ?? 'manual',
+      providerPaymentId: providerRef,
+      instructions: latestPayload != null
+          ? NormalizedPaymentResponse.fromResponsePayload(
+              status,
+              providerRef,
+              null,
+              latestPayload,
+            )
+          : null,
+      paidAt: json['paid_at'] != null
+          ? DateTime.tryParse(json['paid_at'].toString())
+          : null,
+    );
+  }
+}
+
+class SalePaymentSummary {
+  final int saleTotalMinor;
+  final int paidMinor;
+  final int refundedMinor;
+  final int outstandingMinor;
+  final bool isFullyPaid;
+
+  const SalePaymentSummary({
+    required this.saleTotalMinor,
+    required this.paidMinor,
+    required this.refundedMinor,
+    required this.outstandingMinor,
+    required this.isFullyPaid,
+  });
+
+  factory SalePaymentSummary.fromJson(Map<String, dynamic> json) {
+    final total = (json['sale_total_minor'] as num?)?.toInt() ??
+        (json['total_minor'] as num?)?.toInt() ??
+        0;
+    final paid = (json['paid_minor'] as num?)?.toInt() ?? 0;
+    final refunded = (json['refunded_minor'] as num?)?.toInt() ?? 0;
+    final outstanding = (json['outstanding_minor'] as num?)?.toInt() ??
+        (total - paid > 0 ? total - paid : 0);
+
+    return SalePaymentSummary(
+      saleTotalMinor: total,
+      paidMinor: paid,
+      refundedMinor: refunded,
+      outstandingMinor: outstanding,
+      isFullyPaid: json['is_fully_paid'] as bool? ?? outstanding == 0,
+    );
+  }
+}

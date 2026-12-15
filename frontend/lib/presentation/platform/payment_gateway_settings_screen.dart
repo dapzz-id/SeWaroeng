@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/payment/payment_models.dart';
 import '../../core/payment/payment_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class PaymentGatewaySettingsScreen extends StatefulWidget {
   final PaymentGatewayService paymentService;
@@ -44,9 +45,9 @@ class _PaymentGatewaySettingsScreenState
         final error = widget.paymentService.errorMessage;
 
         return Scaffold(
+          backgroundColor: AppColors.canvas,
           appBar: AppBar(
             title: const Text('Superadmin Payment Gateway Settings'),
-            backgroundColor: Theme.of(context).colorScheme.inversePrimary,
             actions: [
               IconButton(
                 icon: const Icon(Icons.refresh),
@@ -168,8 +169,15 @@ class _PaymentGatewaySettingsScreenState
               runSpacing: 4,
               children: [
                 Chip(
-                  label: Text('Status: ${provider.isEnabled ? "Enabled" : "Disabled"}'),
-                  backgroundColor: provider.isEnabled ? Colors.green.shade50 : Colors.grey.shade100,
+                  label: Text(
+                    'Status: ${provider.isEnabled ? "Enabled" : "Disabled"}',
+                    style: TextStyle(
+                      color: provider.isEnabled ? AppColors.emerald : AppColors.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  backgroundColor: (provider.isEnabled ? AppColors.emerald : AppColors.textMuted)
+                      .withValues(alpha: 0.14),
                 ),
                 Chip(
                   label: Text('Methods: ${provider.supportedMethods.join(", ")}'),
@@ -184,9 +192,9 @@ class _PaymentGatewaySettingsScreenState
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade50,
+                  color: AppColors.canvas,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.grey.shade300),
+                  border: Border.all(color: AppColors.border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,7 +204,7 @@ class _PaymentGatewaySettingsScreenState
                       children: [
                         Text(
                           'Tenant Connection (${connection.environment})',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
                         ),
                         _buildVerificationBadge(connection.verificationStatus),
                       ],
@@ -207,7 +215,7 @@ class _PaymentGatewaySettingsScreenState
                       const SizedBox(height: 4),
                       Text(
                         'Credentials: ${connection.maskedCredentials.entries.map((e) => "${e.key}: ${e.value}").join(", ")}',
-                        style: const TextStyle(fontSize: 12, color: Colors.black87),
+                        style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                       ),
                     ],
                     if (connection.verifiedAt != null)
@@ -256,15 +264,15 @@ class _PaymentGatewaySettingsScreenState
   }
 
   Widget _buildVerificationBadge(String status) {
-    Color bg = Colors.grey.shade200;
-    Color fg = Colors.grey.shade800;
+    Color bg = AppColors.textMuted.withValues(alpha: 0.16);
+    Color fg = AppColors.textSecondary;
 
     if (status == 'verified') {
-      bg = Colors.green.shade100;
-      fg = Colors.green.shade900;
+      bg = AppColors.emerald.withValues(alpha: 0.16);
+      fg = AppColors.emerald;
     } else if (status == 'failed') {
-      bg = Colors.red.shade100;
-      fg = Colors.red.shade900;
+      bg = AppColors.rose.withValues(alpha: 0.16);
+      fg = AppColors.rose;
     }
 
     return Container(

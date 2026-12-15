@@ -106,6 +106,7 @@ class PublicTableController extends Controller
                 ->with([
                     'category:id,name,slug',
                     'variants.prices',
+                    'modifierGroups.modifiers' => fn ($q) => $q->where('status', 'active')->orderBy('sort_order'),
                 ])
                 ->orderBy('sort_order')
                 ->get();
@@ -130,6 +131,23 @@ class PublicTableController extends Controller
                             'name' => $variant->name,
                             'price_minor' => $price ? (int) $price->amount : 0,
                             'is_default' => $variant->is_default,
+                        ];
+                    })->values(),
+                    'modifier_groups' => $product->modifierGroups->map(function ($group) {
+                        return [
+                            'id' => $group->id,
+                            'name' => $group->name,
+                            'selection_type' => $group->selection_type,
+                            'min_selection' => $group->min_selection,
+                            'max_selection' => $group->max_selection,
+                            'is_required' => $group->is_required,
+                            'modifiers' => $group->modifiers->map(function ($m) {
+                                return [
+                                    'id' => $m->id,
+                                    'name' => $m->name,
+                                    'price_delta' => (int) $m->price_delta,
+                                ];
+                            })->values(),
                         ];
                     })->values(),
                 ];

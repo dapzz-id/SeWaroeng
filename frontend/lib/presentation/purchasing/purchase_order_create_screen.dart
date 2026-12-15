@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/inventory/inventory_service.dart';
 import '../../core/purchasing/purchasing_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class PurchaseOrderCreateScreen extends StatefulWidget {
   final PurchasingService purchasingService;
@@ -61,7 +62,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Pilih supplier terlebih dahulu'),
-          backgroundColor: Colors.orange,
+          backgroundColor: AppColors.amber,
         ),
       );
       return;
@@ -71,7 +72,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Pilih lokasi tujuan penerimaan'),
-          backgroundColor: Colors.orange,
+          backgroundColor: AppColors.amber,
         ),
       );
       return;
@@ -81,7 +82,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Tambahkan minimal 1 item pesanan'),
-          backgroundColor: Colors.orange,
+          backgroundColor: AppColors.amber,
         ),
       );
       return;
@@ -93,7 +94,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Pastikan semua item telah dipilih'),
-            backgroundColor: Colors.orange,
+            backgroundColor: AppColors.amber,
           ),
         );
         return;
@@ -103,7 +104,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Kuantitas pesanan harus lebih dari 0'),
-            backgroundColor: Colors.orange,
+            backgroundColor: AppColors.amber,
           ),
         );
         return;
@@ -136,7 +137,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
               content: Text(
                 'Purchase Order ${po.referenceNumber} berhasil dibuat!',
               ),
-              backgroundColor: Colors.green,
+              backgroundColor: AppColors.emerald,
             ),
           );
           Navigator.of(context).pop(true);
@@ -147,7 +148,7 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
                 widget.purchasingService.errorMessage ??
                     'Gagal membuat Purchase Order',
               ),
-              backgroundColor: Colors.red,
+              backgroundColor: AppColors.rose,
             ),
           );
         }
@@ -166,34 +167,38 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
     final inventoryItems = widget.inventoryService.items;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text(
           'Buat Purchase Order Baru',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Supplier Selection
             const Text(
               'Supplier / Pemasok *',
               style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
               decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF334155)),
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.borderStrong, width: 1.5),
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
@@ -202,10 +207,13 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
                   value: _selectedSupplierId,
                   hint: const Text(
                     'Pilih Supplier Aktif',
-                    style: TextStyle(color: Color(0xFF94A3B8)),
+                    style: TextStyle(color: AppColors.textMuted),
                   ),
-                  dropdownColor: const Color(0xFF1E293B),
-                  style: const TextStyle(color: Colors.white),
+                  dropdownColor: AppColors.surface,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 15.5,
+                  ),
                   items: suppliers.map((s) {
                     return DropdownMenuItem(
                       value: s.id,
@@ -218,21 +226,21 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Destination Location Selection
             const Text(
               'Lokasi Gudang / Outlet Tujuan *',
               style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
               decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF334155)),
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.borderStrong, width: 1.5),
               ),
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
@@ -241,10 +249,13 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
                   value: _selectedLocationId,
                   hint: const Text(
                     'Pilih Lokasi Tujuan',
-                    style: TextStyle(color: Color(0xFF94A3B8)),
+                    style: TextStyle(color: AppColors.textMuted),
                   ),
-                  dropdownColor: const Color(0xFF1E293B),
-                  style: const TextStyle(color: Colors.white),
+                  dropdownColor: AppColors.surface,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 15.5,
+                  ),
                   items: locations.map((loc) {
                     return DropdownMenuItem(
                       value: loc.id,
@@ -257,79 +268,75 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Notes
             TextField(
               controller: _notesController,
               maxLines: 2,
-              style: const TextStyle(color: Colors.white),
+              style: const TextStyle(color: AppColors.textPrimary, fontSize: 15),
               decoration: const InputDecoration(
                 labelText: 'Catatan / Keterangan PO (Opsional)',
-                labelStyle: TextStyle(color: Color(0xFF94A3B8)),
-                filled: true,
-                fillColor: Color(0xFF1E293B),
-                border: OutlineInputBorder(
-                  borderSide: BorderSide(color: Color(0xFF334155)),
-                ),
               ),
             ),
             const SizedBox(height: 24),
 
-            // Items Section
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
                   'Item Barang yang Dipesan',
                   style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 TextButton.icon(
                   key: const Key('add_po_item_row_button'),
-                  icon: const Icon(Icons.add_circle, color: Color(0xFF38BDF8)),
+                  icon: const Icon(Icons.add_circle_rounded, color: AppColors.emerald),
                   label: const Text(
                     'Tambah Baris Item',
-                    style: TextStyle(color: Color(0xFF38BDF8)),
+                    style: TextStyle(
+                      color: AppColors.emerald,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   onPressed: _addItem,
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
 
             if (_items.isEmpty)
               Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF334155)),
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.border),
                 ),
                 child: Center(
                   child: Column(
                     children: [
                       const Icon(
                         Icons.shopping_cart_outlined,
-                        color: Color(0xFF64748B),
-                        size: 40,
+                        color: AppColors.textMuted,
+                        size: 44,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       const Text(
                         'Belum ada item pesanan yang ditambahkan',
-                        style: TextStyle(color: Color(0xFF94A3B8)),
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 14.5,
+                        ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0284C7),
+                          backgroundColor: AppColors.emerald,
+                          foregroundColor: Colors.white,
                         ),
                         onPressed: _addItem,
-                        child: const Text(
-                          'Tambah Item Pertama',
-                          style: TextStyle(color: Colors.white),
-                        ),
+                        child: const Text('Tambah Item Pertama'),
                       ),
                     ],
                   ),
@@ -340,121 +347,130 @@ class _PurchaseOrderCreateScreenState extends State<PurchaseOrderCreateScreen> {
               final index = entry.key;
               final item = entry.value;
 
-              return Card(
-                color: const Color(0xFF1E293B),
+              return Container(
                 margin: const EdgeInsets.only(bottom: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: Color(0xFF334155)),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.border),
+                  boxShadow: AppCardShadows.soft,
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                isExpanded: true,
-                                value: item.inventoryItemId,
-                                hint: const Text(
-                                  'Pilih Bahan/Barang *',
-                                  style: TextStyle(color: Color(0xFF94A3B8)),
-                                ),
-                                dropdownColor: const Color(0xFF1E293B),
-                                style: const TextStyle(color: Colors.white),
-                                items: inventoryItems.map((invItem) {
-                                  return DropdownMenuItem(
-                                    value: invItem.id,
-                                    child: Text(
-                                      '${invItem.name} (${invItem.sku ?? invItem.baseUnit})',
-                                    ),
-                                  );
-                                }).toList(),
-                                onChanged: (val) {
-                                  setState(() => item.inventoryItemId = val);
-                                },
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              isExpanded: true,
+                              value: item.inventoryItemId,
+                              hint: const Text(
+                                'Pilih Bahan/Barang *',
+                                style: TextStyle(color: AppColors.textMuted),
                               ),
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(
-                              Icons.delete_outline,
-                              color: Colors.red,
-                            ),
-                            onPressed: () => _removeItem(index),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: item.quantityController,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
+                              dropdownColor: AppColors.surface,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              items: inventoryItems.map((invItem) {
+                                return DropdownMenuItem(
+                                  value: invItem.id,
+                                  child: Text(
+                                    '${invItem.name} (${invItem.sku ?? invItem.baseUnit})',
                                   ),
-                              style: const TextStyle(color: Colors.white),
-                              decoration: const InputDecoration(
-                                labelText: 'Kuantitas *',
-                                labelStyle: TextStyle(color: Color(0xFF94A3B8)),
-                                filled: true,
-                                fillColor: Color(0xFF0F172A),
-                                border: OutlineInputBorder(
-                                  borderSide: BorderSide.none,
+                                );
+                              }).toList(),
+                              onChanged: (val) {
+                                setState(() => item.inventoryItemId = val);
+                              },
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: AppColors.rose,
+                          ),
+                          onPressed: () => _removeItem(index),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: item.quantityController,
+                            keyboardType:
+                                const TextInputType.numberWithOptions(
+                                  decimal: true,
                                 ),
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 15,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: 'Kuantitas *',
+                              filled: true,
+                              fillColor: AppColors.surfaceElevated,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: item.costController,
-                              keyboardType: TextInputType.number,
-                              style: const TextStyle(color: Colors.white),
-                              decoration: const InputDecoration(
-                                labelText: 'Harga Beli Satuan (Rp) *',
-                                labelStyle: TextStyle(color: Color(0xFF94A3B8)),
-                                filled: true,
-                                fillColor: Color(0xFF0F172A),
-                                border: OutlineInputBorder(
-                                  borderSide: BorderSide.none,
-                                ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: item.costController,
+                            keyboardType: TextInputType.number,
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 15,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: 'Harga Beli Satuan (Rp) *',
+                              filled: true,
+                              fillColor: AppColors.surfaceElevated,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
                               ),
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               );
             }),
 
             const SizedBox(height: 24),
-            ElevatedButton(
-              key: const Key('submit_create_po_button'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0284C7),
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+            SizedBox(
+              height: 54,
+              child: ElevatedButton(
+                key: const Key('submit_create_po_button'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.emerald,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
                 ),
-              ),
-              onPressed: _isSubmitting ? null : _submitCreatePO,
-              child: _isSubmitting
-                  ? const CircularProgressIndicator(color: Colors.white)
-                  : const Text(
-                      'Simpan Purchase Order (Draft)',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                onPressed: _isSubmitting ? null : _submitCreatePO,
+                child: _isSubmitting
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text(
+                        'Simpan Purchase Order (Draft)',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
+              ),
             ),
           ],
         ),

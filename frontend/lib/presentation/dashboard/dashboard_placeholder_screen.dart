@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/ai/ai_copilot_service.dart';
 import '../../core/auth/auth_service.dart';
@@ -11,15 +12,22 @@ import '../../core/inventory/inventory_service.dart';
 import '../../core/loyalty/loyalty_service.dart';
 import '../../core/notification/notification_service.dart';
 import '../../core/order/order_service.dart';
+import '../../core/payment/payment_reconciliation_service.dart';
+import '../../core/payment/payment_service.dart';
+import '../../core/platform/superadmin_service.dart';
 import '../../core/pos/pos_service.dart';
 import '../../core/purchasing/purchasing_service.dart';
 import '../../core/recipe/recipe_service.dart';
+import '../../core/routing/app_router.dart';
+import '../../core/routing/app_routes.dart';
 import '../../core/shift/shift_service.dart';
 import '../../core/subscription/subscription_service.dart';
 import '../../core/table/table_service.dart';
-import '../../core/payment/payment_reconciliation_service.dart';
-import '../../core/payment/payment_service.dart';
+import '../../core/tenant/outlet_model.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_motion.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/theme/app_visuals.dart';
 import '../../core/whatsapp/whatsapp_service.dart';
 import '../ai/ai_copilot_screen.dart';
 import '../catalog/catalog_screen.dart';
@@ -28,11 +36,13 @@ import '../employee/employee_management_screen.dart';
 import '../finance/finance_overview_screen.dart';
 import '../finance/payment_reconciliation_screen.dart';
 import '../inventory/inventory_dashboard_screen.dart';
+import '../inventory/stock_opname_screen.dart';
 import '../loyalty/loyalty_overview_screen.dart';
 import '../notification/notification_list_screen.dart';
 import '../order/order_management_screen.dart';
 import '../outlet/outlet_management_screen.dart';
 import '../platform/payment_gateway_settings_screen.dart';
+import '../platform/superadmin_portal_screen.dart';
 import '../platform/whatsapp_settings_screen.dart';
 import '../pos/pos_screen.dart';
 import '../purchasing/purchase_order_list_screen.dart';
@@ -66,6 +76,8 @@ class DashboardPlaceholderScreen extends StatefulWidget {
   final WhatsAppService? whatsAppService;
   final PaymentGatewayService? paymentGatewayService;
   final PaymentReconciliationService? paymentReconciliationService;
+  final PosPaymentService? posPaymentService;
+  final SuperadminService? superadminService;
 
   const DashboardPlaceholderScreen({
     super.key,
@@ -90,6 +102,8 @@ class DashboardPlaceholderScreen extends StatefulWidget {
     this.whatsAppService,
     this.paymentGatewayService,
     this.paymentReconciliationService,
+    this.posPaymentService,
+    this.superadminService,
   });
 
   @override
@@ -97,12 +111,32 @@ class DashboardPlaceholderScreen extends StatefulWidget {
       _DashboardPlaceholderScreenState();
 }
 
+class _QuickJumpModule {
+  final Key key;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _QuickJumpModule({
+    required this.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+}
+
 class _DashboardPlaceholderScreenState
     extends State<DashboardPlaceholderScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final ScrollController _scrollController = ScrollController();
+
   late final DashboardService _dashboardService;
   late final NotificationService _notificationService;
   String _selectedPeriod = 'today';
   String? _selectedOutletId;
+  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month);
 
   EmployeeService get _employeeService =>
       widget.employeeService ??
@@ -143,6 +177,233 @@ class _DashboardPlaceholderScreenState
   PaymentReconciliationService get _paymentReconciliationService =>
       widget.paymentReconciliationService ??
       PaymentReconciliationService(apiClient: widget.tenantService.apiClient);
+  PosPaymentService get _posPaymentService =>
+      widget.posPaymentService ??
+      PosPaymentService(apiClient: widget.tenantService.apiClient);
+  SuperadminService get _superadminService =>
+      widget.superadminService ??
+      SuperadminService(apiClient: widget.tenantService.apiClient);
+
+  String _humanRoleLabel(String? role) {
+    switch ((role ?? 'owner').toLowerCase()) {
+      case 'owner':
+        return 'Pemilik Usaha';
+      case 'manager':
+        return 'Manajer';
+      case 'cashier':
+        return 'Kasir';
+      case 'accountant':
+        return 'Bagian Keuangan';
+      case 'staff':
+        return 'Staf';
+      default:
+        return role ?? 'Pemilik Usaha';
+    }
+  }
+
+  void _openPos({OutletModel? activeOutlet, String? initialOpenSaleId}) {
+    final outlet = activeOutlet ?? widget.tenantService.activeOutlet;
+    final outletId = outlet?.id ?? 'default';
+    final outletName = outlet?.name ?? 'Cabang Utama';
+    AppRouter.pushOrFallback(
+      context,
+      AppRoutes.pos,
+      arguments: PosRouteArgs(
+        activeOutlet: outlet,
+        initialOpenSaleId: initialOpenSaleId,
+      ),
+      fallbackBuilder: () => PosScreen(
+        posService: _posService,
+        customerService: _customerService,
+        paymentService: _posPaymentService,
+        loyaltyService: _loyaltyService,
+        tableService: _tableService,
+        whatsAppService: _whatsAppService,
+        outletId: outletId,
+        outletName: outletName,
+        activeShiftId: widget.shiftService?.currentShift?.id,
+        cashierUserId: widget.authService.state.user?.id,
+        taxRatePercent: outlet?.taxRatePercent ?? 0.0,
+        serviceChargePercent: outlet?.serviceChargePercent ?? 0.0,
+        defaultPrinterIp: outlet?.printerIp,
+        defaultPrinterPort: outlet?.printerPort ?? 9100,
+        receiptFooter: outlet?.receiptFooter,
+        initialOpenSaleId: initialOpenSaleId,
+      ),
+    );
+  }
+
+  void _openAiCopilot() {
+    AppRouter.pushOrFallback(
+      context,
+      AppRoutes.aiCopilot,
+      fallbackBuilder: () => AiCopilotScreen(copilotService: _copilotService),
+    );
+  }
+
+  void _openCatalog() {
+    AppRouter.pushOrFallback(
+      context,
+      AppRoutes.catalog,
+      fallbackBuilder: () => CatalogScreen(
+        catalogService: widget.catalogService ??
+            CatalogService(apiClient: widget.tenantService.apiClient),
+        tenantService: widget.tenantService,
+      ),
+    );
+  }
+
+  Future<void> _showQuickSearchDialog(List<_QuickJumpModule> modules) async {
+    String query = '';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final filtered = modules.where((m) {
+            if (query.trim().isEmpty) return true;
+            final q = query.toLowerCase();
+            return m.title.toLowerCase().contains(q) ||
+                m.subtitle.toLowerCase().contains(q);
+          }).toList();
+
+          return AlertDialog(
+            titlePadding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+            contentPadding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+            title: TextField(
+              autofocus: true,
+              onChanged: (v) => setDlgState(() => query = v),
+              decoration: const InputDecoration(
+                hintText: 'Cari halaman kasir, menu, stok, laporan...',
+                prefixIcon: Icon(Icons.search_rounded, size: 19),
+              ),
+            ),
+            content: SizedBox(
+              width: 440,
+              height: 320,
+              child: filtered.isEmpty
+                  ? const Center(
+                      child: Text(
+                        'Halaman yang dicari tidak ditemukan.',
+                        style: TextStyle(color: AppColors.textMuted),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (ctx, idx) {
+                        final item = filtered[idx];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          leading: Icon(
+                            item.icon,
+                            color: AppColors.textSecondary,
+                            size: 19,
+                          ),
+                          title: Text(
+                            item.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13.8,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            item.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 17,
+                            color: AppColors.textPlaceholder,
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            item.onTap();
+                          },
+                        );
+                      },
+                    ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showOutletSwitcherDialog(OutletModel? current) async {
+    final outlets = widget.tenantService.outlets;
+    if (outlets.isEmpty) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Pilih Cabang Aktif'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: outlets.map((o) {
+              final selected = current?.id == o.id;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: selected ? AppColors.primarySoft : AppColors.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: selected ? AppColors.primary : AppColors.border,
+                  ),
+                ),
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.storefront_outlined,
+                    size: 19,
+                    color: selected
+                        ? AppColors.primary
+                        : AppColors.textSecondary,
+                  ),
+                  title: Text(
+                    o.name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  subtitle: Text(
+                    o.code,
+                    style: const TextStyle(color: AppColors.textMuted),
+                  ),
+                  trailing: selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: AppColors.primary,
+                          size: 18,
+                        )
+                      : null,
+                  onTap: () async {
+                    await widget.tenantService.setActiveOutlet(o);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (!mounted) return;
+                    setState(() => _selectedOutletId = o.id);
+                    await _loadDashboardData();
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -165,6 +426,7 @@ class _DashboardPlaceholderScreenState
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _dashboardService.removeListener(_onServiceUpdate);
     _notificationService.removeListener(_onServiceUpdate);
     super.dispose();
@@ -181,17 +443,311 @@ class _DashboardPlaceholderScreenState
     );
   }
 
-  String _formatRupiah(int amountMinor) {
-    final isNegative = amountMinor < 0;
-    final abs = amountMinor.abs();
-    final chars = abs.toString().split('').reversed.toList();
-    final buffer = StringBuffer();
-    for (int i = 0; i < chars.length; i++) {
-      if (i > 0 && i % 3 == 0) buffer.write('.');
-      buffer.write(chars[i]);
-    }
-    final formatted = buffer.toString().split('').reversed.join('');
-    return isNegative ? '-Rp $formatted' : 'Rp $formatted';
+  Future<void> _scrollToTop() async {
+    if (!_scrollController.hasClients) return;
+    await _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 340),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  String _formatRupiah(int amountMinor) => AppFormatters.rupiah(amountMinor);
+
+  List<_QuickJumpModule> _buildPermittedModules({
+    required OutletModel? activeOutlet,
+    required String role,
+    required bool Function(List<String>) hasAnyPerm,
+  }) {
+    final activeTenant = widget.tenantService.activeTenant;
+    bool featureOn(String key) => activeTenant?.isFeatureEnabled(key) ?? true;
+
+    final canCatalog =
+        hasAnyPerm(['catalog.view', 'catalog.create', 'catalog.update']);
+    final canInventory = hasAnyPerm(['inventory.view', 'inventory.adjust']);
+    final canStockOpname = hasAnyPerm([
+      'inventory.view',
+      'inventory.opname.create',
+      'inventory.adjust',
+    ]);
+    final canPurchasing = hasAnyPerm(['purchasing.view', 'purchasing.create']);
+    final canShifts = hasAnyPerm(['shift.view', 'shift.open', 'shift.close']);
+    final canOrders = hasAnyPerm(['order.view', 'order.manage']);
+    final canTables = hasAnyPerm([
+      'table.view',
+      'table.manage',
+      'booking.view',
+      'booking.manage',
+    ]);
+    final canRecipes =
+        hasAnyPerm(['recipe.view', 'recipe.cost.view', 'recipe.create']);
+    final canCustomers = hasAnyPerm(['customer.view', 'customer.create']);
+    final canAi = hasAnyPerm([
+      'dashboard.view',
+      'report.view',
+      'finance.report.view',
+    ]);
+    final canEmployees = hasAnyPerm(['employee.view', 'employee.manage']);
+    final canFinance = hasAnyPerm([
+      'finance.view',
+      'finance.report.view',
+      'finance.expense.view',
+    ]);
+    final canBusinessProfile =
+        hasAnyPerm(['tenant.update', 'business.update']);
+    final canOutlets =
+        hasAnyPerm(['outlet.view', 'outlet.create', 'outlet.update']);
+
+    return [
+      if (canCatalog)
+        _QuickJumpModule(
+          key: const Key('dashboard_catalog_button'),
+          icon: Icons.storefront_outlined,
+          title: 'Produk & Harga',
+          subtitle: 'Atur barang jualan, varian, satuan & harga',
+          onTap: _openCatalog,
+        ),
+      if (canOrders && featureOn('orders_kds'))
+        _QuickJumpModule(
+          key: const Key('dashboard_orders_button'),
+          icon: Icons.receipt_long_outlined,
+          title: 'Pesanan Masuk & Dapur',
+          subtitle: 'Pantau pesanan baru yang perlu disiapkan',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.orders,
+              fallbackBuilder: () => OrderManagementScreen(
+                orderService: _orderService,
+                tenantService: widget.tenantService,
+                onOpenConvertedSale: (saleId) {
+                  Navigator.of(context).pop();
+                  _openPos(
+                    activeOutlet: activeOutlet,
+                    initialOpenSaleId: saleId,
+                  );
+                },
+              ),
+            );
+          },
+        ),
+      if (canShifts && featureOn('shifts'))
+        _QuickJumpModule(
+          key: const Key('dashboard_shift_management_button'),
+          icon: Icons.schedule_outlined,
+          title: 'Buka / Tutup Kasir',
+          subtitle: 'Catat modal awal & cocokkan uang di laci',
+          onTap: () {
+            final sft = widget.shiftService ??
+                ShiftService(apiClient: widget.tenantService.apiClient);
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.shifts,
+              fallbackBuilder: () => ShiftManagementScreen(
+                shiftService: sft,
+                tenantService: widget.tenantService,
+              ),
+            );
+          },
+        ),
+      if (canTables && featureOn('tables'))
+        _QuickJumpModule(
+          key: const Key('dashboard_tables_button'),
+          icon: Icons.table_restaurant_outlined,
+          title: 'Daftar Meja',
+          subtitle: 'Lihat denah meja kosong atau sedang terisi',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.tables,
+              fallbackBuilder: () => TableManagementScreen(
+                tableService: _tableService,
+                tenantService: widget.tenantService,
+              ),
+            );
+          },
+        ),
+      if (canTables && featureOn('tables'))
+        _QuickJumpModule(
+          key: const Key('dashboard_bookings_button'),
+          icon: Icons.event_seat_outlined,
+          title: 'Pesan Meja',
+          subtitle: 'Jadwal kedatangan tamu yang memesan tempat',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.bookings,
+              fallbackBuilder: () => BookingManagementScreen(
+                tableService: _tableService,
+                tenantService: widget.tenantService,
+              ),
+            );
+          },
+        ),
+      if (canInventory)
+        _QuickJumpModule(
+          key: const Key('dashboard_inventory_button'),
+          icon: Icons.inventory_2_outlined,
+          title: 'Stok Barang & Bahan',
+          subtitle: 'Cek sisa stok & riwayat keluar-masuk barang',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.inventory,
+              fallbackBuilder: () => InventoryDashboardScreen(
+                inventoryService: widget.inventoryService ??
+                    InventoryService(
+                      apiClient: widget.tenantService.apiClient,
+                    ),
+              ),
+            );
+          },
+        ),
+      if (canStockOpname && featureOn('stock_opname'))
+        _QuickJumpModule(
+          key: const Key('dashboard_stock_opname_button'),
+          icon: Icons.fact_check_outlined,
+          title: 'Stock Opname',
+          subtitle: 'Audit fisik barang inti/grosir & eceran',
+          onTap: () {
+            final inv = widget.inventoryService ??
+                InventoryService(apiClient: widget.tenantService.apiClient);
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => StockOpnameScreen(inventoryService: inv),
+              ),
+            );
+          },
+        ),
+      if (canPurchasing && featureOn('purchasing'))
+        _QuickJumpModule(
+          key: const Key('dashboard_purchasing_button'),
+          icon: Icons.shopping_bag_outlined,
+          title: 'Belanja Stok & Pemasok',
+          subtitle: 'Catat belanja stok & penerimaan barang',
+          onTap: () {
+            final inv = widget.inventoryService ??
+                InventoryService(apiClient: widget.tenantService.apiClient);
+            final pur = widget.purchasingService ??
+                PurchasingService(apiClient: widget.tenantService.apiClient);
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.purchasing,
+              fallbackBuilder: () => PurchaseOrderListScreen(
+                purchasingService: pur,
+                inventoryService: inv,
+              ),
+            );
+          },
+        ),
+      if (canRecipes && featureOn('recipes'))
+        _QuickJumpModule(
+          key: const Key('dashboard_recipes_button'),
+          icon: Icons.menu_book_outlined,
+          title: 'Resep & Modal Masak',
+          subtitle: 'Hitung takaran & biaya bahan tiap porsi',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.recipes,
+              fallbackBuilder: () =>
+                  RecipeListScreen(recipeService: _recipeService),
+            );
+          },
+        ),
+      if (canCustomers && featureOn('customers_loyalty'))
+        _QuickJumpModule(
+          key: const Key('dashboard_customers_button'),
+          icon: Icons.people_outline_rounded,
+          title: 'Daftar Pelanggan',
+          subtitle: 'Riwayat belanja pelanggan tetap & poin hadiah',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.customers,
+              fallbackBuilder: () => CustomerListScreen(
+                customerService: _customerService,
+              ),
+            );
+          },
+        ),
+      if (canFinance && featureOn('finance'))
+        _QuickJumpModule(
+          key: const Key('dashboard_finance_button'),
+          icon: Icons.account_balance_wallet_outlined,
+          title: 'Catatan Keuangan',
+          subtitle: 'Pemasukan, biaya operasional & laba bersih',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.finance,
+              fallbackBuilder: () => FinanceOverviewScreen(
+                financeService: _financeService,
+                reconciliationService: _paymentReconciliationService,
+                userRole: role,
+                outletId: activeOutlet?.id,
+              ),
+            );
+          },
+        ),
+      if (canAi && featureOn('ai_copilot'))
+        _QuickJumpModule(
+          key: const Key('dashboard_ai_copilot_button'),
+          icon: Icons.auto_awesome_outlined,
+          title: 'Asisten Usaha Pintar',
+          subtitle: 'Tanya ringkasan penjualan & saran harian',
+          onTap: _openAiCopilot,
+        ),
+      if (canEmployees && featureOn('employees'))
+        _QuickJumpModule(
+          key: const Key('dashboard_employees_button'),
+          icon: Icons.badge_outlined,
+          title: 'Pegawai & Hak Akses',
+          subtitle: 'Atur akun kasir, gudang, dan pengelola',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.employees,
+              fallbackBuilder: () => EmployeeManagementScreen(
+                employeeService: _employeeService,
+                tenantService: widget.tenantService,
+              ),
+            );
+          },
+        ),
+      if (canBusinessProfile)
+        _QuickJumpModule(
+          key: const Key('dashboard_business_profile_button'),
+          icon: Icons.tune_rounded,
+          title: 'Info & Fitur Toko',
+          subtitle: 'Profil usaha & aktif/nonaktifkan modul toko',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.businessProfile,
+              fallbackBuilder: () => BusinessProfileScreen(
+                tenantService: widget.tenantService,
+              ),
+            );
+          },
+        ),
+      if (canOutlets && featureOn('outlets'))
+        _QuickJumpModule(
+          key: const Key('dashboard_manage_outlets_button'),
+          icon: Icons.storefront_outlined,
+          title: 'Daftar Cabang',
+          subtitle: 'Atur cabang, pajak struk & printer kasir',
+          onTap: () {
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.outlets,
+              fallbackBuilder: () => OutletManagementScreen(
+                tenantService: widget.tenantService,
+              ),
+            );
+          },
+        ),
+    ];
   }
 
   @override
@@ -203,315 +759,602 @@ class _DashboardPlaceholderScreenState
         final activeOutlet = widget.tenantService.activeOutlet;
         final user = widget.authService.state.user;
         final role = (activeTenant?.role ?? 'owner').toLowerCase();
-        final isCashier = role == 'cashier';
+        bool hasAnyPerm(List<String> perms) =>
+            activeTenant?.hasAnyPermission(perms) ?? (role == 'owner');
+        final isSuperadmin = user?.isSuperadmin == true;
+        final canDashboardKpi = hasAnyPerm([
+          'dashboard.view',
+          'dashboard.view.finance',
+          'report.view',
+          'finance.report.view',
+        ]);
+        final canPos = hasAnyPerm(['pos.sell', 'pos.view', 'pos.create']);
+        final canOrders = hasAnyPerm(['order.view', 'order.manage']);
+        final canInventory =
+            hasAnyPerm(['inventory.view', 'inventory.adjust']);
+        final canShifts =
+            hasAnyPerm(['shift.view', 'shift.open', 'shift.close']);
 
-        return Scaffold(
-          backgroundColor: const Color(0xFF0F172A),
-          drawer: _buildAppDrawer(
-            context,
-            activeTenant,
-            activeOutlet,
-            user,
-            role,
-            isCashier,
-          ),
-          appBar: AppBar(
-            title: const Text(
-              'SeWaroeng Dashboard',
-              style: TextStyle(color: Colors.white),
-            ),
-            backgroundColor: const Color(0xFF1E293B),
-            elevation: 0,
-            actions: [
-              // Notification Bell with Badge
-              IconButton(
-                key: const Key('dashboard_notification_bell_button'),
-                icon: Badge(
-                  isLabelVisible: _notificationService.unreadCount > 0,
-                  label: Text('${_notificationService.unreadCount}'),
-                  backgroundColor: const Color(0xFFEF4444),
-                  child: const Icon(
-                    Icons.notifications_outlined,
-                    color: Color(0xFF38BDF8),
+        final permittedModules = _buildPermittedModules(
+          activeOutlet: activeOutlet,
+          role: role,
+          hasAnyPerm: hasAnyPerm,
+        );
+
+        return LayoutBuilder(
+          builder: (context, viewport) {
+            final showDesktopSidebar = viewport.maxWidth >= 1160;
+            final showRightRail = viewport.maxWidth >= 1340;
+            final showMobileBottomBar = viewport.maxWidth < 700;
+            final isWideHeader = viewport.maxWidth >= 760;
+
+            final centerColumn = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Crisp Workspace Header (Business Name, Outlet, Period Tabs, Primary CTA)
+                _buildWorkspaceHeader(
+                  activeTenant: activeTenant,
+                  activeOutlet: activeOutlet,
+                  role: role,
+                  canDashboardKpi: canDashboardKpi,
+                  canPos: canPos,
+                  isSuperadmin: isSuperadmin,
+                  isWide: isWideHeader,
+                ),
+                const SizedBox(height: 18),
+
+                if (canDashboardKpi) ...[
+                  if (_dashboardService.isLoading)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(36.0),
+                        child: CircularProgressIndicator(
+                          color: AppColors.primary,
+                          strokeWidth: 2.2,
+                        ),
+                      ),
+                    )
+                  else if (_dashboardService.errorMessage != null)
+                    _buildErrorBanner(_dashboardService.errorMessage!)
+                  else if (_dashboardService.dashboardData != null)
+                    _buildDashboardDataSection(
+                      data: _dashboardService.dashboardData!,
+                      modules: permittedModules,
+                    ),
+                ],
+
+                if (!canDashboardKpi ||
+                    _dashboardService.dashboardData == null) ...[
+                  _buildOperationalDirectoryMatrix(modules: permittedModules),
+                ],
+
+                if (!showRightRail) ...[
+                  const SizedBox(height: 18),
+                  _buildCompactContextRow(
+                    activeOutlet: activeOutlet,
+                    canInventory: canInventory,
+                    canShifts: canShifts,
+                  ),
+                ],
+                const SizedBox(height: 24),
+              ],
+            );
+
+            final mainContent = SafeArea(
+              bottom: !showMobileBottomBar,
+              child: RefreshIndicator(
+                color: AppColors.primary,
+                onRefresh: () async {
+                  await _loadDashboardData();
+                  await _notificationService.fetchUnreadCount();
+                },
+                child: AppSmoothWheelScroll(
+                  controller: _scrollController,
+                  child: SingleChildScrollView(
+                    controller: _scrollController,
+                    physics: const ClampingScrollPhysics(
+                      parent: AlwaysScrollableScrollPhysics(),
+                    ),
+                    padding: EdgeInsets.fromLTRB(
+                      isWideHeader ? 28 : 16,
+                      22,
+                      isWideHeader ? 28 : 16,
+                      showMobileBottomBar ? 20 : 28,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: showRightRail ? 1420 : 1120,
+                        ),
+                        child: showRightRail
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: centerColumn),
+                                  const SizedBox(width: 22),
+                                  SizedBox(
+                                    width: 280,
+                                    child: _buildRightContextRail(
+                                      activeOutlet: activeOutlet,
+                                      canInventory: canInventory,
+                                      canShifts: canShifts,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : centerColumn,
+                      ),
+                    ),
                   ),
                 ),
-                tooltip: 'Notifikasi & Peringatan',
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => NotificationListScreen(
-                        notificationService: _notificationService,
-                        inventoryService: widget.inventoryService,
-                        shiftService: widget.shiftService,
-                        tenantService: widget.tenantService,
-                      ),
-                    ),
-                  ).then((_) {
-                    _notificationService.fetchUnreadCount();
-                  });
-                },
               ),
-              IconButton(
-                key: const Key('dashboard_switch_business_button'),
-                icon: const Icon(Icons.swap_horiz, color: Color(0xFF38BDF8)),
-                tooltip: 'Ganti Bisnis',
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => TenantSelectionScreen(
-                        tenantService: widget.tenantService,
-                        authService: widget.authService,
-                        onTenantSelected: (_) => Navigator.of(context).pop(),
-                      ),
-                    ),
-                  );
-                },
+            );
+
+            return Scaffold(
+              key: _scaffoldKey,
+              backgroundColor: AppColors.canvas,
+              drawer: Drawer(
+                backgroundColor: AppColors.surface,
+                child: SafeArea(
+                  child: _buildNavigationList(
+                    context: context,
+                    activeTenant: activeTenant,
+                    activeOutlet: activeOutlet,
+                    role: role,
+                    hasAnyPerm: hasAnyPerm,
+                    isSuperadmin: isSuperadmin,
+                    isDrawer: true,
+                  ),
+                ),
               ),
-              IconButton(
-                key: const Key('dashboard_logout_button'),
-                icon: const Icon(Icons.logout, color: Color(0xFFEF4444)),
-                tooltip: 'Keluar',
-                onPressed: () async {
-                  await widget.tenantService.clearContext();
-                  await widget.authService.logout();
-                },
+              appBar: _buildTopHeader(
+                context: context,
+                user: user,
+                role: role,
+                showDesktopSidebar: showDesktopSidebar,
+                viewportWidth: viewport.maxWidth,
+                quickJumpModules: permittedModules,
               ),
-            ],
-          ),
-          body: SafeArea(
-            child: RefreshIndicator(
-              onRefresh: () async {
-                await _loadDashboardData();
-                await _notificationService.fetchUnreadCount();
-              },
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(24.0),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 800),
-                    child: Column(
+              bottomNavigationBar: showMobileBottomBar
+                  ? _buildMobileBottomBar(
+                      activeOutlet: activeOutlet,
+                      canPos: canPos,
+                      canOrders: canOrders,
+                    )
+                  : null,
+              body: showDesktopSidebar
+                  ? Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // Active Context Card
-                        _buildActiveContextCard(
-                          activeTenant: activeTenant,
-                          activeOutlet: activeOutlet,
-                          user: user,
-                        ),
-                        const SizedBox(height: 16),
-
-                        // If not Cashier, display rich operational & financial dashboard
-                        if (!isCashier) ...[
-                          _buildFilterSection(),
-                          const SizedBox(height: 16),
-                          if (_dashboardService.isLoading)
-                            const Center(
-                              child: Padding(
-                                padding: EdgeInsets.all(32.0),
-                                child: CircularProgressIndicator(
-                                  color: Color(0xFF38BDF8),
-                                ),
+                        Container(
+                          width: 244,
+                          decoration: const BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border(
+                              right: BorderSide(
+                                color: AppColors.border,
+                                width: 1,
                               ),
-                            )
-                          else if (_dashboardService.errorMessage != null)
-                            _buildErrorBanner(_dashboardService.errorMessage!)
-                          else if (_dashboardService.dashboardData != null)
-                            _buildDashboardContent(
-                              _dashboardService.dashboardData!,
                             ),
-                          const SizedBox(height: 24),
-                        ],
-
-                        // Quick Operational Navigation Section
-                        const Text(
-                          'Akses Cepat & Operasional',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                          ),
+                          child: _buildNavigationList(
+                            context: context,
+                            activeTenant: activeTenant,
+                            activeOutlet: activeOutlet,
+                            role: role,
+                            hasAnyPerm: hasAnyPerm,
+                            isSuperadmin: isSuperadmin,
+                            isDrawer: false,
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        _buildQuickActionButtons(
-                          activeOutlet: activeOutlet,
-                          role: role,
-                          isCashier: isCashier,
-                        ),
+                        Expanded(child: mainContent),
                       ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+                    )
+                  : mainContent,
+            );
+          },
         );
       },
     );
   }
 
-  Widget _buildActiveContextCard({
-    required dynamic activeTenant,
-    required dynamic activeOutlet,
+  PreferredSizeWidget _buildTopHeader({
+    required BuildContext context,
     required dynamic user,
+    required String role,
+    required bool showDesktopSidebar,
+    required double viewportWidth,
+    required List<_QuickJumpModule> quickJumpModules,
   }) {
-    return Card(
-      elevation: 4,
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Color(0xFF334155)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    final showSearchTrigger = viewportWidth >= 1160;
+    final showUserInfo = viewportWidth >= 980;
+    final showLogoutLabel = viewportWidth >= 640;
+    final userName = (user?.name ?? 'Pengelola').toString();
+    final initial = userName.isNotEmpty ? userName[0].toUpperCase() : 'P';
+
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(60),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: viewportWidth >= 760 ? 22 : 12,
+            ),
+            child: Row(
               children: [
-                const CircleAvatar(
-                  backgroundColor: Color(0xFF0284C7),
-                  radius: 24,
-                  child: Icon(Icons.store, color: Colors.white, size: 28),
+                if (!showDesktopSidebar) ...[
+                  IconButton(
+                    icon: const Icon(
+                      Icons.menu_rounded,
+                      color: AppColors.textSecondary,
+                      size: 20,
+                    ),
+                    tooltip: 'Buka Menu',
+                    onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                const AppBrandMark(size: 30),
+                const SizedBox(width: 10),
+                const Text(
+                  'SeWaroeng',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15.5,
+                    letterSpacing: -0.3,
+                  ),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
+                if (showSearchTrigger) ...[
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 380),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _showQuickSearchDialog(quickJumpModules),
+                          child: Container(
+                            height: 36,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: AppColors.canvas,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(
+                                  Icons.search_rounded,
+                                  size: 16,
+                                  color: AppColors.textMuted,
+                                ),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Cari fitur, menu, stok, atau laporan...',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 12.8,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(
+                      Icons.search_rounded,
+                      color: AppColors.textSecondary,
+                      size: 20,
+                    ),
+                    tooltip: 'Cari Fitur',
+                    onPressed: () => _showQuickSearchDialog(quickJumpModules),
+                  ),
+                ],
+                const SizedBox(width: 4),
+                IconButton(
+                  key: const Key('dashboard_notification_bell_button'),
+                  icon: Badge(
+                    isLabelVisible: _notificationService.unreadCount > 0,
+                    label: Text('${_notificationService.unreadCount}'),
+                    backgroundColor: AppColors.rose,
+                    child: const Icon(
+                      Icons.notifications_none_rounded,
+                      color: AppColors.textSecondary,
+                      size: 20,
+                    ),
+                  ),
+                  tooltip: 'Pemberitahuan',
+                  onPressed: () {
+                    AppRouter.pushOrFallback(
+                      context,
+                      AppRoutes.notifications,
+                      fallbackBuilder: () => NotificationListScreen(
+                        notificationService: _notificationService,
+                        inventoryService: widget.inventoryService,
+                        shiftService: widget.shiftService,
+                        tenantService: widget.tenantService,
+                      ),
+                    ).then((_) {
+                      _notificationService.fetchUnreadCount();
+                    });
+                  },
+                ),
+                IconButton(
+                  key: const Key('dashboard_switch_business_button'),
+                  icon: const Icon(
+                    Icons.swap_horiz_rounded,
+                    color: AppColors.textSecondary,
+                    size: 20,
+                  ),
+                  tooltip: 'Ganti Usaha',
+                  onPressed: () {
+                    AppRouter.pushOrFallback(
+                      context,
+                      AppRoutes.businesses,
+                      fallbackBuilder: () => TenantSelectionScreen(
+                        tenantService: widget.tenantService,
+                        authService: widget.authService,
+                        onTenantSelected: (_) => Navigator.of(context).pop(),
+                      ),
+                    );
+                  },
+                ),
+                if (showUserInfo) ...[
+                  const SizedBox(width: 8),
+                  Container(width: 1, height: 22, color: AppColors.border),
+                  const SizedBox(width: 12),
+                  Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      initial,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        activeTenant?.name ?? 'Nama Bisnis Belum Dipilih',
-                        key: const Key('dashboard_business_name'),
+                        userName,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                          fontSize: 12.8,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       Text(
-                        'Slug: ${activeTenant?.slug ?? "-"}',
-                        key: const Key('dashboard_business_slug'),
+                        _humanRoleLabel(role),
                         style: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 13,
+                          color: AppColors.textMuted,
+                          fontSize: 11,
                         ),
                       ),
                     ],
                   ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0284C7).withAlpha(50),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: const Color(0xFF0284C7)),
-                  ),
-                  child: Text(
-                    activeTenant?.role?.toUpperCase() ?? 'OWNER',
-                    key: const Key('dashboard_user_role'),
-                    style: const TextStyle(
-                      color: Color(0xFF38BDF8),
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
+                ],
+                const SizedBox(width: 10),
+                if (showLogoutLabel)
+                  OutlinedButton(
+                    key: const Key('dashboard_logout_button'),
+                    onPressed: () async {
+                      await widget.tenantService.clearContext();
+                      await widget.authService.logout();
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.textSecondary,
+                      side: const BorderSide(color: AppColors.borderStrong),
+                      minimumSize: const Size(0, 34),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                     ),
+                    child: const Text(
+                      'Keluar',
+                      style: TextStyle(fontSize: 12.8),
+                    ),
+                  )
+                else
+                  IconButton(
+                    key: const Key('dashboard_logout_button'),
+                    icon: const Icon(
+                      Icons.logout_rounded,
+                      color: AppColors.textSecondary,
+                      size: 19,
+                    ),
+                    tooltip: 'Keluar',
+                    onPressed: () async {
+                      await widget.tenantService.clearContext();
+                      await widget.authService.logout();
+                    },
                   ),
-                ),
               ],
             ),
-            const SizedBox(height: 20),
-            const Divider(color: Color(0xFF334155)),
-            const SizedBox(height: 16),
-
-            // Active Outlet Info
-            Row(
-              children: [
-                const Icon(
-                  Icons.place_outlined,
-                  color: Color(0xFF38BDF8),
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Outlet Aktif: ${activeOutlet?.name ?? "Tidak ada outlet"} (${activeOutlet?.code ?? "-"})',
-                    key: const Key('dashboard_outlet_name'),
-                    style: const TextStyle(
-                      color: Color(0xFFCBD5E1),
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-
-            // Logged in User Info
-            Row(
-              children: [
-                const Icon(
-                  Icons.person_outline,
-                  color: Color(0xFF94A3B8),
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Pengguna: ${user?.name ?? "-"} (${user?.phoneNumber ?? user?.email ?? "-"})',
-                    style: const TextStyle(
-                      color: Color(0xFF94A3B8),
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildFilterSection() {
-    return Card(
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFF334155)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  /// Crisp editorial workspace header (zero decorative banner boxes).
+  Widget _buildWorkspaceHeader({
+    required dynamic activeTenant,
+    required OutletModel? activeOutlet,
+    required String role,
+    required bool canDashboardKpi,
+    required bool canPos,
+    required bool isSuperadmin,
+    required bool isWide,
+  }) {
+    final titleBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 6,
           children: [
-            const Text(
-              'Filter Periode & Outlet',
-              style: TextStyle(
-                color: Color(0xFF94A3B8),
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
+            Text(
+              activeTenant?.name ?? 'Nama Usaha Belum Dipilih',
+              key: const Key('dashboard_business_name'),
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.45,
               ),
             ),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _buildPeriodChip('Hari Ini', 'today'),
-                  const SizedBox(width: 8),
-                  _buildPeriodChip('Kemarin', 'yesterday'),
-                  const SizedBox(width: 8),
-                  _buildPeriodChip('7 Hari', '7_days'),
-                  const SizedBox(width: 8),
-                  _buildPeriodChip('30 Hari', '30_days'),
-                ],
-              ),
+            AppStatusBadge(
+              label: _humanRoleLabel(role),
+              color: AppColors.primary,
             ),
           ],
         ),
-      ),
+        const SizedBox(height: 4),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            Text(
+              'Cabang: ${activeOutlet?.name ?? "Belum ada cabang"} (${activeOutlet?.code ?? "-"})',
+              key: const Key('dashboard_outlet_name'),
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13.2,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            Text(
+              '•  ${activeTenant?.slug ?? "-"}',
+              key: const Key('dashboard_business_slug'),
+              style: const TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 12.8,
+              ),
+            ),
+            if (widget.tenantService.outlets.length > 1)
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => _showOutletSwitcherDialog(activeOutlet),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(
+                    'Ganti cabang',
+                    style: TextStyle(
+                      color: AppColors.primary,
+                      fontSize: 12.8,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    final primaryActions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (isSuperadmin)
+          OutlinedButton.icon(
+            key: const Key('dashboard_superadmin_portal_button'),
+            onPressed: () {
+              AppRouter.pushOrFallback(
+                context,
+                AppRoutes.admin,
+                fallbackBuilder: () => SuperadminPortalScreen(
+                  superadminService: _superadminService,
+                  paymentGatewayService: _paymentGatewayService,
+                  authService: widget.authService,
+                ),
+              );
+            },
+            icon: const Icon(Icons.admin_panel_settings_outlined, size: 17),
+            label: const Text('Pengaturan Pusat'),
+          ),
+        if (canPos)
+          ElevatedButton.icon(
+            key: const Key('dashboard_pos_button'),
+            onPressed: () => _openPos(activeOutlet: activeOutlet),
+            icon: const Icon(Icons.point_of_sale_rounded, size: 17),
+            label: const Text('Buka Kasir'),
+          ),
+      ],
+    );
+
+    final periodTabs = canDashboardKpi
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildPeriodChip('Hari Ini', 'today'),
+                const SizedBox(width: 6),
+                _buildPeriodChip('Kemarin', 'yesterday'),
+                const SizedBox(width: 6),
+                _buildPeriodChip('7 Hari', '7_days'),
+                const SizedBox(width: 6),
+                _buildPeriodChip('30 Hari', '30_days'),
+              ],
+            ),
+          )
+        : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isWide)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: titleBlock),
+              const SizedBox(width: 16),
+              primaryActions,
+            ],
+          )
+        else ...[
+          titleBlock,
+          if (canPos || isSuperadmin) ...[
+            const SizedBox(height: 12),
+            primaryActions,
+          ],
+        ],
+        if (periodTabs != null) ...[
+          const SizedBox(height: 14),
+          periodTabs,
+        ],
+      ],
     );
   }
 
@@ -520,15 +1363,17 @@ class _DashboardPlaceholderScreenState
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      selectedColor: const Color(0xFF0284C7),
-      backgroundColor: const Color(0xFF0F172A),
+      selectedColor: AppColors.textPrimary,
+      backgroundColor: AppColors.surface,
+      showCheckmark: false,
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : const Color(0xFF94A3B8),
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        fontSize: 13,
+        color: isSelected ? Colors.white : AppColors.textSecondary,
+        fontWeight: FontWeight.w600,
+        fontSize: 12.5,
       ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       side: BorderSide(
-        color: isSelected ? const Color(0xFF38BDF8) : const Color(0xFF334155),
+        color: isSelected ? AppColors.textPrimary : AppColors.border,
       ),
       onSelected: (selected) {
         if (selected && _selectedPeriod != periodKey) {
@@ -541,24 +1386,34 @@ class _DashboardPlaceholderScreenState
 
   Widget _buildErrorBanner(String message) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: const Color(0xFFEF4444).withAlpha(40),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFEF4444)),
+        color: AppColors.pastelCoral,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.pastelCoralBorder),
       ),
       child: Row(
         children: [
-          const Icon(Icons.error_outline, color: Color(0xFFEF4444)),
-          const SizedBox(width: 12),
+          const Icon(
+            Icons.error_outline_rounded,
+            color: AppColors.rose,
+            size: 19,
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(color: Color(0xFFFCA5A5)),
+              style: const TextStyle(
+                color: AppColors.roseDark,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           TextButton(
             onPressed: _loadDashboardData,
+            style: TextButton.styleFrom(foregroundColor: AppColors.rose),
             child: const Text('Coba Lagi'),
           ),
         ],
@@ -566,1626 +1421,1805 @@ class _DashboardPlaceholderScreenState
     );
   }
 
-  Widget _buildDashboardContent(DashboardData data) {
+  Widget _buildDashboardDataSection({
+    required DashboardData data,
+    required List<_QuickJumpModule> modules,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Operational Alerts Banner if unread count > 0 or low stock items exist
         if (data.alerts.unreadCount > 0 || data.lowStock.isNotEmpty) ...[
-          _buildAlertsBanner(data.alerts, data.lowStock.length),
-          const SizedBox(height: 16),
+          _buildAlertsStrip(data.alerts, data.lowStock.length),
+          const SizedBox(height: 14),
         ],
+        // Unified Hairline-Separated KPI Strip (NO separate pastel boxes)
+        _buildUnifiedKpiStrip(data.kpi),
+        const SizedBox(height: 18),
 
-        // KPI Summary Cards Grid
-        _buildKpiGrid(data.kpi),
-        const SizedBox(height: 16),
+        // Structured Ledger Tables Row 1: Payment Summary + Top Products
+        _buildPaymentAndTopProductsRow(data),
+        const SizedBox(height: 18),
 
-        // Top Products & Low Stock
-        _buildTopProductsAndLowStock(data),
-        const SizedBox(height: 16),
-
-        // Top Customers & Payment Status
-        _buildTopCustomersAndPayment(data),
-        const SizedBox(height: 16),
-
-        // Outlet Summary (if multi-outlet available)
+        // Structured Ledger Tables Row 2: Low Stock + Top Customers
+        _buildLowStockAndCustomersRow(data),
         if (data.outletSummary.isNotEmpty) ...[
-          _buildOutletSummarySection(data.outletSummary),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
+          _buildOutletSummaryPanel(data.outletSummary),
         ],
+        const SizedBox(height: 20),
+
+        // Unified Operational Directory Matrix (NO 14 separate cards)
+        _buildOperationalDirectoryMatrix(modules: modules),
       ],
     );
   }
 
-  Widget _buildAlertsBanner(AlertsSummary alerts, int lowStockCount) {
+  Widget _buildAlertsStrip(AlertsSummary alerts, int lowStockCount) {
     return InkWell(
+      borderRadius: BorderRadius.circular(8),
       onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => NotificationListScreen(
-              notificationService: _notificationService,
-              inventoryService: widget.inventoryService,
-              shiftService: widget.shiftService,
-              tenantService: widget.tenantService,
-            ),
+        AppRouter.pushOrFallback(
+          context,
+          AppRoutes.notifications,
+          fallbackBuilder: () => NotificationListScreen(
+            notificationService: _notificationService,
+            inventoryService: widget.inventoryService,
+            shiftService: widget.shiftService,
+            tenantService: widget.tenantService,
           ),
         );
       },
-      borderRadius: BorderRadius.circular(12),
       child: Container(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
-          color: const Color(0xFFF59E0B).withAlpha(30),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFF59E0B)),
+          color: AppColors.pastelCream,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.pastelCreamBorder),
         ),
         child: Row(
           children: [
-            const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 28),
-            const SizedBox(width: 12),
+            const Icon(
+              Icons.notifications_active_outlined,
+              color: AppColors.amber,
+              size: 18,
+            ),
+            const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Peringatan Operasional Perlu Tindakan',
-                    style: TextStyle(
-                      color: Color(0xFFFDE68A),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$lowStockCount Item Stok Menipis  •  ${alerts.unreadCount} Notifikasi Belum Dibaca',
-                    style: const TextStyle(
-                      color: Color(0xFFCBD5E1),
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
+              child: Text(
+                'Perlu perhatian: $lowStockCount bahan stok menipis • ${alerts.unreadCount} pemberitahuan belum dibaca',
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13.2,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-            const Icon(Icons.chevron_right, color: Color(0xFFF59E0B)),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.amber,
+              size: 18,
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildKpiGrid(DashboardKpis kpi) {
+  /// Single unified white KPI strip divided by crisp 1px hairlines (Linear/Stripe style).
+  Widget _buildUnifiedKpiStrip(DashboardKpis kpi) {
     final hasFinance = kpi.grossProfitMinor != null;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final crossAxisCount = constraints.maxWidth > 550 ? 3 : 2;
-        return Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _buildKpiCard(
-              title: 'Penjualan Bersih',
-              value: _formatRupiah(kpi.netSalesMinor),
-              subtitle: 'Kotor: ${_formatRupiah(kpi.grossSalesMinor)}',
-              icon: Icons.payments_outlined,
-              iconColor: const Color(0xFF38BDF8),
-              width: (constraints.maxWidth - (crossAxisCount - 1) * 12) /
-                  crossAxisCount,
-            ),
-            _buildKpiCard(
-              title: 'Total Transaksi',
-              value: '${kpi.transactionCount}',
-              subtitle: 'Transaksi Selesai',
-              icon: Icons.receipt_long_outlined,
-              iconColor: const Color(0xFF34D399),
-              width: (constraints.maxWidth - (crossAxisCount - 1) * 12) /
-                  crossAxisCount,
-            ),
-            _buildKpiCard(
-              title: 'Rata-rata Order (AOV)',
-              value: _formatRupiah(kpi.averageOrderValueMinor),
-              subtitle: 'Nilai per Transaksi',
-              icon: Icons.analytics_outlined,
-              iconColor: const Color(0xFFA78BFA),
-              width: (constraints.maxWidth - (crossAxisCount - 1) * 12) /
-                  crossAxisCount,
-            ),
-            if (hasFinance) ...[
-              _buildKpiCard(
-                title: 'Laba Kotor',
-                value: _formatRupiah(kpi.grossProfitMinor ?? 0),
-                subtitle: 'HPP: ${_formatRupiah(kpi.cogsMinor ?? 0)}',
-                icon: Icons.account_balance_wallet_outlined,
-                iconColor: const Color(0xFFFBBF24),
-                width: (constraints.maxWidth - (crossAxisCount - 1) * 12) /
-                    crossAxisCount,
-              ),
-              _buildKpiCard(
-                title: 'Arus Kas Bersih',
-                value: _formatRupiah(kpi.netCashflowMinor ?? 0),
-                subtitle: 'Penerimaan - Pengeluaran',
-                icon: Icons.compare_arrows_outlined,
-                iconColor: const Color(0xFFF472B6),
-                width: (constraints.maxWidth - (crossAxisCount - 1) * 12) /
-                    crossAxisCount,
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildKpiCard({
-    required String title,
-    required String value,
-    required String subtitle,
-    required IconData icon,
-    required Color iconColor,
-    required double width,
-  }) {
-    return Container(
-      width: width,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF334155)),
+    final metrics = [
+      (
+        'Penjualan Bersih',
+        _formatRupiah(kpi.netSalesMinor),
+        'Kotor: ${_formatRupiah(kpi.grossSalesMinor)}',
+        AppColors.primary,
+        const [12.0, 15.0, 13.5, 19.0, 17.5, 23.0, 26.0],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    color: Color(0xFF94A3B8),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(icon, color: iconColor, size: 20),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            value,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            subtitle,
-            style: const TextStyle(
-              color: Color(0xFF64748B),
-              fontSize: 11,
-            ),
-          ),
-        ],
+      (
+        'Total Transaksi',
+        '${kpi.transactionCount}',
+        'Nota dibayar',
+        AppColors.textPrimary,
+        const [8.0, 11.0, 10.0, 14.0, 13.0, 18.0, 20.0],
       ),
-    );
-  }
-
-  Widget _buildTopProductsAndLowStock(DashboardData data) {
-    return Column(
-      children: [
-        // Top Products
-        Card(
-          color: const Color(0xFF1E293B),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFF334155)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.leaderboard, color: Color(0xFF38BDF8), size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Produk Terlaris',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (data.topProducts.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12.0),
-                    child: Text(
-                      'Belum ada penjualan pada periode ini.',
-                      style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                    ),
-                  )
-                else
-                  ...data.topProducts.take(5).map((item) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6.0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.productName,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${item.unitsSold.toInt()} terjual',
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Text(
-                            _formatRupiah(item.revenueMinor),
-                            style: const TextStyle(
-                              color: Color(0xFF38BDF8),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-              ],
-            ),
-          ),
+      (
+        'Rata-rata Order (AOV)',
+        _formatRupiah(kpi.averageOrderValueMinor),
+        'Per pembeli',
+        AppColors.textPrimary,
+        const [14.0, 13.0, 16.0, 15.5, 19.0, 18.0, 22.0],
+      ),
+      if (hasFinance)
+        (
+          'Laba Kotor',
+          _formatRupiah(kpi.grossProfitMinor ?? 0),
+          'Modal: ${_formatRupiah(kpi.cogsMinor ?? 0)}',
+          AppColors.success,
+          const [10.0, 12.0, 11.5, 15.0, 16.5, 19.0, 23.0],
         ),
-        const SizedBox(height: 12),
+      if (hasFinance)
+        (
+          'Arus Kas Bersih',
+          _formatRupiah(kpi.netCashflowMinor ?? 0),
+          'Masuk dikurangi biaya',
+          AppColors.textPrimary,
+          const [9.0, 13.0, 12.0, 16.0, 15.0, 20.0, 24.0],
+        ),
+    ];
 
-        // Low Stock Items
-        Card(
-          color: const Color(0xFF1E293B),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFF334155)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final cols = constraints.maxWidth >= 900
+              ? math.min(metrics.length, 5)
+              : (constraints.maxWidth >= 520 ? 2 : 1);
+          final cellWidth = constraints.maxWidth / cols;
+          final totalRows = (metrics.length / cols).ceil();
+
+          return Wrap(
+            children: List.generate(metrics.length, (i) {
+              final m = metrics[i];
+              final col = i % cols;
+              final row = i ~/ cols;
+              final hasRight = col < cols - 1;
+              final hasBottom = row < totalRows - 1;
+
+              return Container(
+                width: cellWidth,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  border: Border(
+                    right: hasRight
+                        ? const BorderSide(color: AppColors.border)
+                        : BorderSide.none,
+                    bottom: hasBottom
+                        ? const BorderSide(color: AppColors.border)
+                        : BorderSide.none,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Text(
+                      m.$1,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      m.$2,
+                      style: TextStyle(
+                        color: m.$4,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.45,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Icon(Icons.warning_amber,
-                            color: Color(0xFFF59E0B), size: 20),
-                        SizedBox(width: 8),
-                        Text(
-                          'Stok Menipis / Perlu Reorder',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
+                        Expanded(
+                          child: Text(
+                            m.$3,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 48,
+                          child: AppSparklineChart(
+                            points: m.$5,
+                            color: m.$4 == AppColors.textPrimary
+                                ? AppColors.textMuted
+                                : m.$4,
+                            height: 20,
+                            strokeWidth: 1.5,
+                            showAreaFill: false,
                           ),
                         ),
                       ],
-                    ),
-                    if (data.lowStock.isNotEmpty)
-                      Text(
-                        '${data.lowStock.length} Item',
-                        style: const TextStyle(
-                          color: Color(0xFFF59E0B),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (data.lowStock.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12.0),
-                    child: Text(
-                      'Semua stok aman dan di atas batas minimum.',
-                      style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                    ),
-                  )
-                else
-                  ...data.lowStock.take(5).map((item) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6.0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.itemName,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                Text(
-                                  'SKU: ${item.sku}',
-                                  style: const TextStyle(
-                                    color: Color(0xFF64748B),
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFEF4444).withAlpha(40),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'Sisa: ${item.available.toInt()} (Min: ${item.reorderLevel.toInt()})',
-                              style: const TextStyle(
-                                color: Color(0xFFF87171),
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTopCustomersAndPayment(DashboardData data) {
-    return Column(
-      children: [
-        // Top Customers
-        Card(
-          color: const Color(0xFF1E293B),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFF334155)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.people_outline,
-                        color: Color(0xFF38BDF8), size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Pelanggan Teratas',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (data.topCustomers.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12.0),
-                    child: Text(
-                      'Belum ada transaksi pelanggan terdaftar pada periode ini.',
-                      style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                    ),
-                  )
-                else
-                  ...data.topCustomers.take(5).map((cust) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6.0),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              cust.customerName,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${cust.transactionCount}x transaksi',
-                            style: const TextStyle(
-                              color: Color(0xFF94A3B8),
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Text(
-                            _formatRupiah(cust.totalSpendMinor),
-                            style: const TextStyle(
-                              color: Color(0xFF34D399),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Payment Status Breakdown
-        Card(
-          color: const Color(0xFF1E293B),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFF334155)),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.credit_card,
-                        color: Color(0xFF38BDF8), size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Status Pembayaran',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _buildPaymentStatusItem(
-                      'Berhasil',
-                      (data.paymentSummary['succeeded'] as num?)?.toInt() ?? 0,
-                      const Color(0xFF34D399),
-                    ),
-                    _buildPaymentStatusItem(
-                      'Memproses',
-                      (data.paymentSummary['processing'] as num?)?.toInt() ?? 0,
-                      const Color(0xFF38BDF8),
-                    ),
-                    _buildPaymentStatusItem(
-                      'Menunggu',
-                      (data.paymentSummary['pending'] as num?)?.toInt() ?? 0,
-                      const Color(0xFFFBBF24),
-                    ),
-                    _buildPaymentStatusItem(
-                      'Gagal',
-                      (data.paymentSummary['failed'] as num?)?.toInt() ?? 0,
-                      const Color(0xFFEF4444),
-                    ),
-                    _buildPaymentStatusItem(
-                      'Refund',
-                      ((data.paymentSummary['refunded'] as num?)?.toInt() ?? 0) +
-                          ((data.paymentSummary['partially_refunded'] as num?)?.toInt() ?? 0),
-                      const Color(0xFFA78BFA),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPaymentStatusItem(String label, int count, Color color) {
-    return Column(
-      children: [
-        Text(
-          '$count',
-          style: TextStyle(
-            color: color,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: const TextStyle(
-            color: Color(0xFF94A3B8),
-            fontSize: 11,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildOutletSummarySection(List<OutletSummaryItem> outlets) {
-    return Card(
-      color: const Color(0xFF1E293B),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFF334155)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.storefront, color: Color(0xFF38BDF8), size: 20),
-                SizedBox(width: 8),
-                Text(
-                  'Kinerja Antar Outlet',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            ...outlets.map((outlet) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8.0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            outlet.outletName,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            '${outlet.transactionCount} transaksi  •  AOV ${_formatRupiah(outlet.aovMinor)}',
-                            style: const TextStyle(
-                              color: Color(0xFF64748B),
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      _formatRupiah(outlet.grossSalesMinor),
-                      style: const TextStyle(
-                        color: Color(0xFF38BDF8),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                      ),
                     ),
                   ],
                 ),
               );
             }),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Clean architectural panel with crisp 1px header hairline (no heavy shadows).
+  Widget _buildLedgerPanel({
+    required String title,
+    Widget? trailing,
+    required Widget child,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14.2,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                ),
+                ?trailing,
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentAndTopProductsRow(DashboardData data) {
+    final maxRevenue = data.topProducts.isEmpty
+        ? 1
+        : data.topProducts
+            .map((e) => e.revenueMinor)
+            .reduce((a, b) => math.max(a, b));
+
+    final topProductsPanel = _buildLedgerPanel(
+      title: 'Produk Terlaris',
+      trailing: Text(
+        '${data.topProducts.length} menu',
+        style: const TextStyle(
+          color: AppColors.textMuted,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      child: data.topProducts.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Belum ada penjualan pada periode yang dipilih.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13.5),
+              ),
+            )
+          : Column(
+              children:
+                  data.topProducts.take(5).toList().asMap().entries.map((e) {
+                final idx = e.key;
+                final item = e.value;
+                final ratio = maxRevenue > 0
+                    ? (item.revenueMinor / maxRevenue).clamp(0.06, 1.0)
+                    : 0.1;
+
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    border: idx < math.min(5, data.topProducts.length) - 1
+                        ? const Border(
+                            bottom: BorderSide(color: AppColors.border),
+                          )
+                        : null,
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 22,
+                            child: Text(
+                              '${idx + 1}.',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              item.productName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${item.unitsSold.toInt()} porsi',
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 12.2,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            _formatRupiah(item.revenueMinor),
+                            style: const TextStyle(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.2,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: ratio,
+                          minHeight: 4,
+                          backgroundColor: AppColors.surfaceElevated,
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+    );
+
+    final ok = (data.paymentSummary['succeeded'] as num?)?.toInt() ?? 0;
+    final proc = (data.paymentSummary['processing'] as num?)?.toInt() ?? 0;
+    final pend = (data.paymentSummary['pending'] as num?)?.toInt() ?? 0;
+    final fail = (data.paymentSummary['failed'] as num?)?.toInt() ?? 0;
+    final ref = ((data.paymentSummary['refunded'] as num?)?.toInt() ?? 0) +
+        ((data.paymentSummary['partially_refunded'] as num?)?.toInt() ?? 0);
+    final totalPay = ok + proc + pend + fail + ref;
+    final okRatio = totalPay > 0 ? (ok / totalPay) : 0.0;
+    final okPercent = totalPay > 0 ? '${(okRatio * 100).round()}%' : '0%';
+
+    final paymentPanel = _buildLedgerPanel(
+      title: 'Status Pembayaran',
+      trailing: Text(
+        '$totalPay nota',
+        style: const TextStyle(
+          color: AppColors.textMuted,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      child: Row(
+        children: [
+          AppDonutRing(
+            progress: okRatio,
+            centerValue: okPercent,
+            centerCaption: 'Lunas',
+            color: AppColors.primary,
+            size: 96,
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              children: [
+                _buildStatLine('Berhasil', ok, AppColors.success),
+                const Divider(height: 12),
+                _buildStatLine('Proses', proc, AppColors.primary),
+                const Divider(height: 12),
+                _buildStatLine('Tunggu', pend, AppColors.amber),
+                const Divider(height: 12),
+                _buildStatLine('Gagal', fail, AppColors.rose),
+                const Divider(height: 12),
+                _buildStatLine('Kembali', ref, AppColors.textSecondary),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 780) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 10, child: paymentPanel),
+              const SizedBox(width: 16),
+              Expanded(flex: 11, child: topProductsPanel),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            paymentPanel,
+            const SizedBox(height: 16),
+            topProductsPanel,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildStatLine(String label, int count, Color color) {
+    return Row(
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12.8,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        Text(
+          '$count',
+          style: TextStyle(
+            color: count > 0 ? AppColors.textPrimary : AppColors.textMuted,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLowStockAndCustomersRow(DashboardData data) {
+    final lowStockPanel = _buildLedgerPanel(
+      title: 'Stok Menipis / Perlu Reorder',
+      trailing: data.lowStock.isNotEmpty
+          ? AppStatusBadge(
+              label: '${data.lowStock.length} bahan',
+              color: AppColors.rose,
+            )
+          : const AppStatusBadge(label: 'Aman', color: AppColors.success),
+      child: data.lowStock.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Semua stok bahan masih aman di atas batas minimum.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13.5),
+              ),
+            )
+          : Column(
+              children:
+                  data.lowStock.take(5).toList().asMap().entries.map((e) {
+                final idx = e.key;
+                final item = e.value;
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    border: idx < math.min(5, data.lowStock.length) - 1
+                        ? const Border(
+                            bottom: BorderSide(color: AppColors.border),
+                          )
+                        : null,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.itemName,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              'Kode: ${item.sku}',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 11.8,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      AppStatusBadge(
+                        label:
+                            'Sisa ${item.available.toInt()} (Min ${item.reorderLevel.toInt()})',
+                        color: AppColors.rose,
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+    );
+
+    final customersPanel = _buildLedgerPanel(
+      title: 'Pelanggan Teratas',
+      child: data.topCustomers.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Belum ada transaksi pelanggan terdaftar.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13.5),
+              ),
+            )
+          : Column(
+              children:
+                  data.topCustomers.take(5).toList().asMap().entries.map((e) {
+                final idx = e.key;
+                final cust = e.value;
+                final initial = cust.customerName.isNotEmpty
+                    ? cust.customerName[0].toUpperCase()
+                    : '?';
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    border: idx < math.min(5, data.topCustomers.length) - 1
+                        ? const Border(
+                            bottom: BorderSide(color: AppColors.border),
+                          )
+                        : null,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          initial,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              cust.customerName,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '${cust.transactionCount}x transaksi',
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 11.8,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        _formatRupiah(cust.totalSpendMinor),
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.2,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 780) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: lowStockPanel),
+              const SizedBox(width: 16),
+              Expanded(child: customersPanel),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            lowStockPanel,
+            const SizedBox(height: 16),
+            customersPanel,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildOutletSummaryPanel(List<OutletSummaryItem> outlets) {
+    return _buildLedgerPanel(
+      title: 'Perbandingan Antar Cabang',
+      child: Column(
+        children: outlets.asMap().entries.map((e) {
+          final idx = e.key;
+          final outlet = e.value;
+          return Container(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            decoration: BoxDecoration(
+              border: idx < outlets.length - 1
+                  ? const Border(bottom: BorderSide(color: AppColors.border))
+                  : null,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        outlet.outletName,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '${outlet.transactionCount} nota • Rata-rata ${_formatRupiah(outlet.aovMinor)}',
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  _formatRupiah(outlet.grossSalesMinor),
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  /// Single unified hairline-divided operational directory (replaces 14 separate cards).
+  Widget _buildOperationalDirectoryMatrix({
+    required List<_QuickJumpModule> modules,
+  }) {
+    if (modules.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Menu Operasional',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 14.2,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => _showQuickSearchDialog(modules),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    child: Text(
+                      'Cari cepat',
+                      style: TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 860
+                  ? 3
+                  : (constraints.maxWidth >= 520 ? 2 : 1);
+              final cellWidth = constraints.maxWidth / cols;
+              final totalRows = (modules.length / cols).ceil();
+
+              return Wrap(
+                children: List.generate(modules.length, (i) {
+                  final m = modules[i];
+                  final col = i % cols;
+                  final row = i ~/ cols;
+                  final hasRight = col < cols - 1;
+                  final hasBottom = row < totalRows - 1;
+
+                  return Container(
+                    width: cellWidth,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        right: hasRight
+                            ? const BorderSide(color: AppColors.border)
+                            : BorderSide.none,
+                        bottom: hasBottom
+                            ? const BorderSide(color: AppColors.border)
+                            : BorderSide.none,
+                      ),
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: m.key,
+                        hoverColor: AppColors.surfaceHover,
+                        onTap: m.onTap,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                m.icon,
+                                size: 19,
+                                color: AppColors.textSecondary,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      m.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      m.subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: AppColors.textMuted,
+                                        fontSize: 11.8,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 17,
+                                color: AppColors.textPlaceholder,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRightContextRail({
+    required OutletModel? activeOutlet,
+    required bool canInventory,
+    required bool canShifts,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildMiniCalendarPanel(),
+        const SizedBox(height: 16),
+        _buildOperationalStatusPanel(activeOutlet),
+        const SizedBox(height: 16),
+        _buildRemindersPanel(canInventory: canInventory, canShifts: canShifts),
+      ],
+    );
+  }
+
+  Widget _buildCompactContextRow({
+    required OutletModel? activeOutlet,
+    required bool canInventory,
+    required bool canShifts,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 780) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _buildOperationalStatusPanel(activeOutlet)),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _buildRemindersPanel(
+                  canInventory: canInventory,
+                  canShifts: canShifts,
+                ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            _buildOperationalStatusPanel(activeOutlet),
+            const SizedBox(height: 16),
+            _buildRemindersPanel(
+              canInventory: canInventory,
+              canShifts: canShifts,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildMiniCalendarPanel() {
+    const months = [
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+    const weekdays = ['M', 'S', 'S', 'R', 'K', 'J', 'S'];
+
+    final now = DateTime.now();
+    final year = _calendarMonth.year;
+    final month = _calendarMonth.month;
+    final firstDay = DateTime(year, month, 1);
+    final startOffset = firstDay.weekday % 7;
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+
+    final cells = <Widget>[];
+    for (var i = 0; i < startOffset; i++) {
+      cells.add(const SizedBox(width: 28, height: 28));
+    }
+    for (var day = 1; day <= daysInMonth; day++) {
+      final isToday =
+          now.year == year && now.month == month && now.day == day;
+      cells.add(
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isToday ? AppColors.textPrimary : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            '$day',
+            style: TextStyle(
+              color: isToday ? Colors.white : AppColors.textBody,
+              fontSize: 11.8,
+              fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return _buildLedgerPanel(
+      title: '${months[month - 1]} $year',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => setState(() => _calendarMonth = DateTime(year, month - 1)),
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.chevron_left_rounded, size: 18),
+            ),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => setState(() => _calendarMonth = DateTime(year, month + 1)),
+            child: const Padding(
+              padding: EdgeInsets.all(4),
+              child: Icon(Icons.chevron_right_rounded, size: 18),
+            ),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: weekdays
+                .map(
+                  (d) => SizedBox(
+                    width: 28,
+                    child: Text(
+                      d,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 6),
+          GridView.count(
+            crossAxisCount: 7,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 3,
+            crossAxisSpacing: 2,
+            children: cells,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOperationalStatusPanel(OutletModel? activeOutlet) {
+    return _buildLedgerPanel(
+      title: 'Status Operasional',
+      trailing: const AppStatusBadge(label: 'Aktif', color: AppColors.success),
+      child: Column(
+        children: [
+          _buildKeyValRow('Cabang aktif', activeOutlet?.name ?? 'Cabang Utama'),
+          const Divider(height: 16),
+          _buildKeyValRow('Kode struk', activeOutlet?.code ?? 'PUSAT'),
+          const Divider(height: 16),
+          _buildKeyValRow('Pembayaran', 'Tunai & QRIS'),
+          const Divider(height: 16),
+          _buildKeyValRow('Mode offline', 'Siap otomatis'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildKeyValRow(String k, String v) {
+    return Row(
+      children: [
+        Text(
+          k,
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+        ),
+        const Spacer(),
+        Flexible(
+          child: Text(
+            v,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 12.8,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRemindersPanel({
+    required bool canInventory,
+    required bool canShifts,
+  }) {
+    final unread = _notificationService.unreadCount;
+    final lowCount = _dashboardService.dashboardData?.lowStock.length ?? 0;
+
+    return _buildLedgerPanel(
+      title: 'Tindak Lanjut',
+      child: Column(
+        children: [
+          _buildReminderLine(
+            icon: Icons.notifications_none_rounded,
+            title: 'Pemberitahuan',
+            subtitle: unread > 0 ? '$unread belum dibaca' : 'Semua terbaca',
+            onTap: () {
+              AppRouter.pushOrFallback(
+                context,
+                AppRoutes.notifications,
+                fallbackBuilder: () => NotificationListScreen(
+                  notificationService: _notificationService,
+                  inventoryService: widget.inventoryService,
+                  shiftService: widget.shiftService,
+                  tenantService: widget.tenantService,
+                ),
+              );
+            },
+          ),
+          if (canInventory) ...[
+            const Divider(height: 14),
+            _buildReminderLine(
+              icon: Icons.inventory_2_outlined,
+              title: 'Persediaan bahan',
+              subtitle:
+                  lowCount > 0 ? '$lowCount perlu belanja ulang' : 'Stok aman',
+              onTap: () {
+                AppRouter.pushOrFallback(
+                  context,
+                  AppRoutes.inventory,
+                  fallbackBuilder: () => InventoryDashboardScreen(
+                    inventoryService: widget.inventoryService ??
+                        InventoryService(
+                          apiClient: widget.tenantService.apiClient,
+                        ),
+                  ),
+                );
+              },
+            ),
+          ],
+          if (canShifts) ...[
+            const Divider(height: 14),
+            _buildReminderLine(
+              icon: Icons.point_of_sale_outlined,
+              title: 'Uang laci kasir',
+              subtitle: 'Cocokkan modal & setoran',
+              onTap: () {
+                final sft = widget.shiftService ??
+                    ShiftService(apiClient: widget.tenantService.apiClient);
+                AppRouter.pushOrFallback(
+                  context,
+                  AppRoutes.shifts,
+                  fallbackBuilder: () => ShiftManagementScreen(
+                    shiftService: sft,
+                    tenantService: widget.tenantService,
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReminderLine({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: AppColors.textSecondary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 11.8,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: AppColors.textPlaceholder,
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildQuickActionButtons({
-    dynamic activeOutlet,
-    String role = 'owner',
-    bool isCashier = false,
+  Widget _buildMobileBottomBar({
+    required OutletModel? activeOutlet,
+    required bool canPos,
+    required bool canOrders,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Primary POS Action
-        ElevatedButton.icon(
-          key: const Key('dashboard_pos_button'),
-          icon: const Icon(Icons.point_of_sale, size: 22),
-          label: const Text(
-            'Buka Kasir POS',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF10B981),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onPressed: () {
-            final outletId = activeOutlet?.id ?? 'default';
-            final outletName = activeOutlet?.name ?? 'Outlet Utama';
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PosScreen(
-                  posService: _posService,
-                  customerService: _customerService,
-                  outletId: outletId,
-                  outletName: outletName,
-                ),
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _buildMobileTabItem(
+                icon: Icons.dashboard_outlined,
+                label: 'Dashboard',
+                isActive: true,
+                onTap: _scrollToTop,
               ),
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // Catalog Quick Action
-        ElevatedButton.icon(
-          key: const Key('dashboard_catalog_button'),
-          icon: const Icon(Icons.inventory_2, size: 20),
-          label: const Text(
-            'Katalog Produk & Menu',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF0F766E),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onPressed: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => CatalogScreen(
-                  catalogService: widget.catalogService ??
-                      CatalogService(
-                        apiClient: widget.tenantService.apiClient,
-                      ),
-                  tenantService: widget.tenantService,
+              if (canPos)
+                _buildMobileTabItem(
+                  icon: Icons.point_of_sale_outlined,
+                  label: 'Kasir',
+                  onTap: () => _openPos(activeOutlet: activeOutlet),
                 ),
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // Inventory Quick Action
-        ElevatedButton.icon(
-          key: const Key('dashboard_inventory_button'),
-          icon: const Icon(Icons.shelves, size: 20),
-          label: const Text(
-            'Manajemen Inventory & Stok',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF4338CA),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onPressed: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => InventoryDashboardScreen(
-                  inventoryService: widget.inventoryService ??
-                      InventoryService(
-                        apiClient: widget.tenantService.apiClient,
-                      ),
-                ),
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // Purchasing Quick Action
-        ElevatedButton.icon(
-          key: const Key('dashboard_purchasing_button'),
-          icon: const Icon(Icons.shopping_bag, size: 20),
-          label: const Text(
-            'Pengadaan & Pembelian (PO & Supplier)',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF0369A1),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onPressed: () {
-            final inv = widget.inventoryService ??
-                InventoryService(apiClient: widget.tenantService.apiClient);
-            final pur = widget.purchasingService ??
-                PurchasingService(apiClient: widget.tenantService.apiClient);
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PurchaseOrderListScreen(
-                  purchasingService: pur,
-                  inventoryService: inv,
-                ),
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // Shift & Cash Drawer Management Quick Action
-        ElevatedButton.icon(
-          key: const Key('dashboard_shift_management_button'),
-          icon: const Icon(Icons.schedule, size: 20),
-          label: const Text(
-            'Manajemen Shift & Laci Kasir',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF047857),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onPressed: () {
-            final sft = widget.shiftService ??
-                ShiftService(apiClient: widget.tenantService.apiClient);
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => ShiftManagementScreen(
-                  shiftService: sft,
-                  tenantService: widget.tenantService,
-                ),
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // Row: Orders & Tables
-        Row(
-          children: [
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_orders_button'),
-                icon: const Icon(Icons.receipt_long, size: 18),
-                label: const Text('Pesanan Online & QR'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFFF59E0B),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => OrderManagementScreen(
+              if (canOrders)
+                _buildMobileTabItem(
+                  icon: Icons.receipt_long_outlined,
+                  label: 'Pesanan',
+                  onTap: () {
+                    AppRouter.pushOrFallback(
+                      context,
+                      AppRoutes.orders,
+                      fallbackBuilder: () => OrderManagementScreen(
                         orderService: _orderService,
                         tenantService: widget.tenantService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_tables_button'),
-                icon: const Icon(Icons.table_restaurant, size: 18),
-                label: const Text('Meja & Dine-In'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFF06B6D4),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => TableManagementScreen(
-                        tableService: _tableService,
-                        tenantService: widget.tenantService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // Row: Bookings & Recipes
-        Row(
-          children: [
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_bookings_button'),
-                icon: const Icon(Icons.bookmark_border, size: 18),
-                label: const Text('Reservasi Meja'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFF8B5CF6),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => BookingManagementScreen(
-                        tableService: _tableService,
-                        tenantService: widget.tenantService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_recipes_button'),
-                icon: const Icon(Icons.restaurant_menu, size: 18),
-                label: const Text('Resep & HPP BOM'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFFD97706),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => RecipeListScreen(
-                        recipeService: _recipeService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // Row: Customers & AI Copilot
-        Row(
-          children: [
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_customers_button'),
-                icon: const Icon(Icons.people_alt_outlined, size: 18),
-                label: const Text('Pelanggan CRM 360'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFF0D9488),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => CustomerListScreen(
-                        customerService: _customerService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_ai_copilot_button'),
-                icon: const Icon(Icons.auto_awesome, size: 18),
-                label: const Text('AI Copilot'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFFA855F7),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => AiCopilotScreen(
-                        copilotService: _copilotService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // If not cashier, Row: Employee & Finance
-        if (!isCashier) ...[
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton.icon(
-                  key: const Key('dashboard_employees_button'),
-                  icon: const Icon(Icons.badge_outlined, size: 18),
-                  label: const Text('Karyawan & Staf'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF1E293B),
-                    foregroundColor: const Color(0xFF38BDF8),
-                    side: const BorderSide(color: Color(0xFF334155)),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => EmployeeManagementScreen(
-                          employeeService: _employeeService,
-                          tenantService: widget.tenantService,
-                        ),
+                        onOpenConvertedSale: (saleId) {
+                          Navigator.of(context).pop();
+                          _openPos(
+                            activeOutlet: activeOutlet,
+                            initialOpenSaleId: saleId,
+                          );
+                        },
                       ),
                     );
                   },
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton.icon(
-                  key: const Key('dashboard_finance_button'),
-                  icon: const Icon(Icons.account_balance_wallet, size: 18),
-                  label: const Text('Laporan Keuangan'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF1E293B),
-                    foregroundColor: const Color(0xFFEAB308),
-                    side: const BorderSide(color: Color(0xFF334155)),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => FinanceOverviewScreen(
-                          financeService: _financeService,
-                          reconciliationService: _paymentReconciliationService,
-                          userRole: role,
-                          outletId: activeOutlet?.id,
-                        ),
-                      ),
-                    );
-                  },
-                ),
+              _buildMobileTabItem(
+                icon: Icons.menu_rounded,
+                label: 'Menu',
+                onTap: () => _scaffoldKey.currentState?.openDrawer(),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-        ],
+        ),
+      ),
+    );
+  }
 
-        // Business & Outlet Management Shortcuts
-        Row(
+  Widget _buildMobileTabItem({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool isActive = false,
+  }) {
+    final fg = isActive ? AppColors.primary : AppColors.textMuted;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_business_profile_button'),
-                icon: const Icon(Icons.settings, size: 18),
-                label: const Text('Profil Bisnis'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFF38BDF8),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => BusinessProfileScreen(
-                        tenantService: widget.tenantService,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton.icon(
-                key: const Key('dashboard_manage_outlets_button'),
-                icon: const Icon(Icons.storefront, size: 18),
-                label: const Text('Kelola Outlet'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1E293B),
-                  foregroundColor: const Color(0xFF38BDF8),
-                  side: const BorderSide(color: Color(0xFF334155)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => OutletManagementScreen(
-                        tenantService: widget.tenantService,
-                      ),
-                    ),
-                  );
-                },
+            Icon(icon, size: 20, color: fg),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 11,
+                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
           ],
         ),
-      ],
+      ),
     );
   }
 
-  Widget _buildAppDrawer(
-    BuildContext context,
-    dynamic activeTenant,
-    dynamic activeOutlet,
-    dynamic user,
-    String role,
-    bool isCashier,
-  ) {
-    return Drawer(
-      backgroundColor: const Color(0xFF0F172A),
-      child: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            // Drawer Header
-            Container(
-              padding: const EdgeInsets.all(20),
-              color: const Color(0xFF1E293B),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const CircleAvatar(
-                        backgroundColor: Color(0xFF0284C7),
-                        radius: 20,
-                        child: Icon(Icons.store, color: Colors.white, size: 22),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              activeTenant?.name ?? 'SeWaroeng',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              activeOutlet?.name ?? 'Belum ada outlet',
-                              style: const TextStyle(
-                                color: Color(0xFF94A3B8),
-                                fontSize: 12,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0284C7).withAlpha(50),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFF0284C7)),
-                    ),
-                    child: Text(
-                      'PERAN: ${role.toUpperCase()}',
+  Widget _buildNavigationList({
+    required BuildContext context,
+    required dynamic activeTenant,
+    required OutletModel? activeOutlet,
+    required String role,
+    required bool Function(List<String>) hasAnyPerm,
+    required bool isSuperadmin,
+    required bool isDrawer,
+  }) {
+    final canPos = hasAnyPerm(['pos.sell', 'pos.view', 'pos.create']);
+    final canOrders = hasAnyPerm(['order.view', 'order.manage']);
+    final canTables = hasAnyPerm([
+      'table.view',
+      'table.manage',
+      'booking.view',
+      'booking.manage',
+    ]);
+    final canShifts = hasAnyPerm(['shift.view', 'shift.open', 'shift.close']);
+    final canCatalog =
+        hasAnyPerm(['catalog.view', 'catalog.create', 'catalog.update']);
+    final canRecipes =
+        hasAnyPerm(['recipe.view', 'recipe.cost.view', 'recipe.create']);
+    final canInventory = hasAnyPerm(['inventory.view', 'inventory.adjust']);
+    final canPurchasing = hasAnyPerm(['purchasing.view', 'purchasing.create']);
+    final canCustomers = hasAnyPerm(['customer.view', 'customer.create']);
+    final canLoyalty =
+        hasAnyPerm(['loyalty.view', 'loyalty.manage', 'loyalty.redeem']);
+    final canFinance = hasAnyPerm([
+      'finance.view',
+      'finance.report.view',
+      'finance.expense.view',
+    ]);
+    final canReconcile = hasAnyPerm(['payment.reconcile']);
+    final canAi = hasAnyPerm([
+      'dashboard.view',
+      'report.view',
+      'finance.report.view',
+    ]);
+    final canEmployees = hasAnyPerm(['employee.view', 'employee.manage']);
+    final canOutlets =
+        hasAnyPerm(['outlet.view', 'outlet.create', 'outlet.update']);
+    final canBusinessProfile =
+        hasAnyPerm(['tenant.update', 'business.update']);
+    final canWhatsappSettings = hasAnyPerm(['whatsapp.manage']);
+    final canSubscription =
+        hasAnyPerm(['subscription.view']) || role == 'owner';
+
+    void navigate(
+      String routeName,
+      Widget Function() fallbackBuilder, {
+      Object? arguments,
+    }) {
+      if (isDrawer) Navigator.pop(context);
+      AppRouter.pushOrFallback(
+        context,
+        routeName,
+        arguments: arguments,
+        fallbackBuilder: fallbackBuilder,
+      );
+    }
+
+    Key? itemKey(String name) => isDrawer ? Key(name) : null;
+
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              // Subtle flat business context strip (no loud gradient banner)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.canvas,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${activeTenant?.name ?? "SeWaroeng"} • POS',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: Color(0xFF38BDF8),
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      activeOutlet?.name ?? _humanRoleLabel(role),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Active Dashboard row
+              Container(
+                margin: const EdgeInsets.only(bottom: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(
+                      Icons.dashboard_outlined,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                    SizedBox(width: 10),
+                    Text(
+                      'Dashboard',
+                      style: TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              if (canPos || canOrders || canTables || canShifts) ...[
+                _buildNavSectionHeader('Kasir & Penjualan'),
+                if (canPos)
+                  _buildNavTile(
+                    key: itemKey('drawer_pos_button'),
+                    icon: Icons.point_of_sale_outlined,
+                    title: 'Buka Kasir',
+                    onTap: () {
+                      if (isDrawer) Navigator.pop(context);
+                      _openPos(activeOutlet: activeOutlet);
+                    },
+                  ),
+                if (canOrders)
+                  _buildNavTile(
+                    key: itemKey('drawer_orders_button'),
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Pesanan Masuk & Dapur',
+                    onTap: () => navigate(
+                      AppRoutes.orders,
+                      () => OrderManagementScreen(
+                        orderService: _orderService,
+                        tenantService: widget.tenantService,
+                        onOpenConvertedSale: (saleId) {
+                          Navigator.pop(context);
+                          _openPos(
+                            activeOutlet: activeOutlet,
+                            initialOpenSaleId: saleId,
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                if (canTables) ...[
+                  _buildNavTile(
+                    key: itemKey('drawer_tables_button'),
+                    icon: Icons.table_restaurant_outlined,
+                    title: 'Daftar Meja',
+                    onTap: () => navigate(
+                      AppRoutes.tables,
+                      () => TableManagementScreen(
+                        tableService: _tableService,
+                        tenantService: widget.tenantService,
+                      ),
+                    ),
+                  ),
+                  _buildNavTile(
+                    key: itemKey('drawer_bookings_button'),
+                    icon: Icons.event_seat_outlined,
+                    title: 'Pesan Meja',
+                    onTap: () => navigate(
+                      AppRoutes.bookings,
+                      () => BookingManagementScreen(
+                        tableService: _tableService,
+                        tenantService: widget.tenantService,
                       ),
                     ),
                   ),
                 ],
-              ),
-            ),
-
-            const SizedBox(height: 8),
-
-            // Section 1: Operasional
-            _buildDrawerSectionHeader('OPERASIONAL & KASIR'),
-            _buildDrawerTile(
-              key: const Key('drawer_pos_button'),
-              icon: Icons.point_of_sale,
-              title: 'Kasir POS',
-              color: const Color(0xFF10B981),
-              onTap: () {
-                Navigator.pop(context);
-                final outletId = activeOutlet?.id ?? 'default';
-                final outletName = activeOutlet?.name ?? 'Outlet Utama';
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => PosScreen(
-                      posService: _posService,
-                      customerService: _customerService,
-                      outletId: outletId,
-                      outletName: outletName,
-                    ),
-                  ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_orders_button'),
-              icon: Icons.receipt_long,
-              title: 'Pesanan & QR Meja',
-              color: const Color(0xFFF59E0B),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => OrderManagementScreen(
-                      orderService: _orderService,
-                      tenantService: widget.tenantService,
-                    ),
-                  ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_tables_button'),
-              icon: Icons.table_restaurant,
-              title: 'Manajemen Meja',
-              color: const Color(0xFF06B6D4),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => TableManagementScreen(
-                      tableService: _tableService,
-                      tenantService: widget.tenantService,
-                    ),
-                  ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_bookings_button'),
-              icon: Icons.bookmark_border,
-              title: 'Reservasi & Booking',
-              color: const Color(0xFF8B5CF6),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => BookingManagementScreen(
-                      tableService: _tableService,
-                      tenantService: widget.tenantService,
-                    ),
-                  ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_shifts_button'),
-              icon: Icons.schedule,
-              title: 'Shift & Laci Kasir',
-              color: const Color(0xFF047857),
-              onTap: () {
-                Navigator.pop(context);
-                final sft = widget.shiftService ??
-                    ShiftService(apiClient: widget.tenantService.apiClient);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ShiftManagementScreen(
-                      shiftService: sft,
-                      tenantService: widget.tenantService,
-                    ),
-                  ),
-                );
-              },
-            ),
-
-            const Divider(color: Color(0xFF334155)),
-
-            // Section 2: Produk & Persediaan
-            _buildDrawerSectionHeader('PRODUK & PERSEDIAAN'),
-            _buildDrawerTile(
-              key: const Key('drawer_catalog_button'),
-              icon: Icons.inventory_2,
-              title: 'Katalog Produk & Menu',
-              color: const Color(0xFF0F766E),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => CatalogScreen(
-                      catalogService: widget.catalogService ??
-                          CatalogService(
+                if (canShifts)
+                  _buildNavTile(
+                    key: itemKey('drawer_shifts_button'),
+                    icon: Icons.schedule_outlined,
+                    title: 'Buka / Tutup Kasir',
+                    onTap: () {
+                      final sft = widget.shiftService ??
+                          ShiftService(
                             apiClient: widget.tenantService.apiClient,
-                          ),
-                      tenantService: widget.tenantService,
+                          );
+                      navigate(
+                        AppRoutes.shifts,
+                        () => ShiftManagementScreen(
+                          shiftService: sft,
+                          tenantService: widget.tenantService,
+                        ),
+                      );
+                    },
+                  ),
+              ],
+
+              if (canCatalog ||
+                  canRecipes ||
+                  canInventory ||
+                  canPurchasing) ...[
+                _buildNavSectionHeader('Menu & Stok'),
+                if (canCatalog)
+                  _buildNavTile(
+                    key: itemKey('drawer_catalog_button'),
+                    icon: Icons.restaurant_menu_outlined,
+                    title: 'Daftar Menu & Harga',
+                    onTap: () => navigate(
+                      AppRoutes.catalog,
+                      () => CatalogScreen(
+                        catalogService: widget.catalogService ??
+                            CatalogService(
+                              apiClient: widget.tenantService.apiClient,
+                            ),
+                        tenantService: widget.tenantService,
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_recipes_button'),
-              icon: Icons.restaurant_menu,
-              title: 'Resep, BOM & HPP',
-              color: const Color(0xFFD97706),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => RecipeListScreen(
-                      recipeService: _recipeService,
+                if (canRecipes)
+                  _buildNavTile(
+                    key: itemKey('drawer_recipes_button'),
+                    icon: Icons.menu_book_outlined,
+                    title: 'Resep & Modal Masak',
+                    onTap: () => navigate(
+                      AppRoutes.recipes,
+                      () => RecipeListScreen(recipeService: _recipeService),
                     ),
                   ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_inventory_button'),
-              icon: Icons.shelves,
-              title: 'Inventaris & Stok',
-              color: const Color(0xFF4338CA),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => InventoryDashboardScreen(
-                      inventoryService: widget.inventoryService ??
+                if (canInventory)
+                  _buildNavTile(
+                    key: itemKey('drawer_inventory_button'),
+                    icon: Icons.inventory_2_outlined,
+                    title: 'Stok Bahan & Barang',
+                    onTap: () => navigate(
+                      AppRoutes.inventory,
+                      () => InventoryDashboardScreen(
+                        inventoryService: widget.inventoryService ??
+                            InventoryService(
+                              apiClient: widget.tenantService.apiClient,
+                            ),
+                      ),
+                    ),
+                  ),
+                if (canPurchasing)
+                  _buildNavTile(
+                    key: itemKey('drawer_purchasing_button'),
+                    icon: Icons.shopping_bag_outlined,
+                    title: 'Belanja Stok & Pemasok',
+                    onTap: () {
+                      final inv = widget.inventoryService ??
                           InventoryService(
                             apiClient: widget.tenantService.apiClient,
-                          ),
+                          );
+                      final pur = widget.purchasingService ??
+                          PurchasingService(
+                            apiClient: widget.tenantService.apiClient,
+                          );
+                      navigate(
+                        AppRoutes.purchasing,
+                        () => PurchaseOrderListScreen(
+                          purchasingService: pur,
+                          inventoryService: inv,
+                        ),
+                      );
+                    },
+                  ),
+              ],
+
+              if (canCustomers || canLoyalty) ...[
+                _buildNavSectionHeader('Pelanggan'),
+                if (canCustomers)
+                  _buildNavTile(
+                    key: itemKey('drawer_customers_button'),
+                    icon: Icons.people_outline_rounded,
+                    title: 'Daftar Pelanggan',
+                    onTap: () => navigate(
+                      AppRoutes.customers,
+                      () => CustomerListScreen(
+                        customerService: _customerService,
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_purchasing_button'),
-              icon: Icons.shopping_bag,
-              title: 'Pengadaan / PO Supplier',
-              color: const Color(0xFF0369A1),
-              onTap: () {
-                Navigator.pop(context);
-                final inv = widget.inventoryService ??
-                    InventoryService(apiClient: widget.tenantService.apiClient);
-                final pur = widget.purchasingService ??
-                    PurchasingService(apiClient: widget.tenantService.apiClient);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => PurchaseOrderListScreen(
-                      purchasingService: pur,
-                      inventoryService: inv,
+                if (canLoyalty)
+                  _buildNavTile(
+                    key: itemKey('drawer_loyalty_button'),
+                    icon: Icons.card_giftcard_outlined,
+                    title: 'Poin & Hadiah',
+                    onTap: () => navigate(
+                      AppRoutes.loyalty,
+                      () => LoyaltyOverviewScreen(
+                        loyaltyService: _loyaltyService,
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
+              ],
 
-            const Divider(color: Color(0xFF334155)),
-
-            // Section 3: Pelanggan & CRM
-            _buildDrawerSectionHeader('PELANGGAN & CRM'),
-            _buildDrawerTile(
-              key: const Key('drawer_customers_button'),
-              icon: Icons.people_alt_outlined,
-              title: 'Customer CRM & 360',
-              color: const Color(0xFF0D9488),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => CustomerListScreen(
-                      customerService: _customerService,
-                    ),
-                  ),
-                );
-              },
-            ),
-            _buildDrawerTile(
-              key: const Key('drawer_loyalty_button'),
-              icon: Icons.card_giftcard,
-              title: 'Program Loyalitas & Poin',
-              color: const Color(0xFFEC4899),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => LoyaltyOverviewScreen(
-                      loyaltyService: _loyaltyService,
-                    ),
-                  ),
-                );
-              },
-            ),
-
-            const Divider(color: Color(0xFF334155)),
-
-            // Section 4: Bisnis, Keuangan & AI
-            _buildDrawerSectionHeader('BISNIS & KEUANGAN'),
-            if (!isCashier) ...[
-              _buildDrawerTile(
-                key: const Key('drawer_finance_button'),
-                icon: Icons.account_balance_wallet,
-                title: 'Laporan Keuangan',
-                color: const Color(0xFFEAB308),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => FinanceOverviewScreen(
+              if (canFinance || canReconcile || canAi) ...[
+                _buildNavSectionHeader('Keuangan'),
+                if (canFinance)
+                  _buildNavTile(
+                    key: itemKey('drawer_finance_button'),
+                    icon: Icons.account_balance_wallet_outlined,
+                    title: 'Catatan Keuangan',
+                    onTap: () => navigate(
+                      AppRoutes.finance,
+                      () => FinanceOverviewScreen(
                         financeService: _financeService,
                         reconciliationService: _paymentReconciliationService,
                         userRole: role,
                         outletId: activeOutlet?.id,
                       ),
                     ),
-                  );
-                },
-              ),
-              _buildDrawerTile(
-                key: const Key('drawer_payment_reconciliation_button'),
-                icon: Icons.compare_arrows,
-                title: 'Rekonsiliasi Pembayaran',
-                color: const Color(0xFF10B981),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PaymentReconciliationScreen(
+                  ),
+                if (canReconcile)
+                  _buildNavTile(
+                    key: itemKey('drawer_payment_reconciliation_button'),
+                    icon: Icons.compare_arrows_rounded,
+                    title: 'Cocokkan Pembayaran',
+                    onTap: () => navigate(
+                      AppRoutes.financeReconciliation,
+                      () => PaymentReconciliationScreen(
                         reconciliationService: _paymentReconciliationService,
                       ),
                     ),
-                  );
-                },
-              ),
-            ],
-            _buildDrawerTile(
-              key: const Key('drawer_ai_copilot_button'),
-              icon: Icons.auto_awesome,
-              title: 'AI Business Copilot',
-              color: const Color(0xFFA855F7),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => AiCopilotScreen(
-                      copilotService: _copilotService,
+                  ),
+                if (canAi)
+                  _buildNavTile(
+                    key: itemKey('drawer_ai_copilot_button'),
+                    icon: Icons.auto_awesome_outlined,
+                    title: 'Asisten Usaha Pintar',
+                    onTap: () => navigate(
+                      AppRoutes.aiCopilot,
+                      () => AiCopilotScreen(copilotService: _copilotService),
                     ),
                   ),
-                );
-              },
-            ),
+              ],
 
-            const Divider(color: Color(0xFF334155)),
-
-            // Section 5: Pengaturan & Outlet
-            _buildDrawerSectionHeader('PENGATURAN'),
-            if (!isCashier) ...[
-              _buildDrawerTile(
-                key: const Key('drawer_employees_button'),
-                icon: Icons.badge_outlined,
-                title: 'Karyawan & Staf',
-                color: const Color(0xFF38BDF8),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => EmployeeManagementScreen(
+              if (canEmployees ||
+                  canOutlets ||
+                  canBusinessProfile ||
+                  canWhatsappSettings ||
+                  canSubscription ||
+                  isSuperadmin) ...[
+                _buildNavSectionHeader('Pengaturan'),
+                if (canEmployees)
+                  _buildNavTile(
+                    key: itemKey('drawer_employees_button'),
+                    icon: Icons.badge_outlined,
+                    title: 'Pegawai & Hak Akses',
+                    onTap: () => navigate(
+                      AppRoutes.employees,
+                      () => EmployeeManagementScreen(
                         employeeService: _employeeService,
                         tenantService: widget.tenantService,
                       ),
                     ),
-                  );
-                },
-              ),
-              _buildDrawerTile(
-                key: const Key('drawer_outlets_button'),
-                icon: Icons.storefront,
-                title: 'Kelola Outlet',
-                color: const Color(0xFF38BDF8),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => OutletManagementScreen(
+                  ),
+                if (canOutlets)
+                  _buildNavTile(
+                    key: itemKey('drawer_outlets_button'),
+                    icon: Icons.storefront_outlined,
+                    title: 'Daftar Cabang',
+                    onTap: () => navigate(
+                      AppRoutes.outlets,
+                      () => OutletManagementScreen(
                         tenantService: widget.tenantService,
                       ),
                     ),
-                  );
-                },
-              ),
-              _buildDrawerTile(
-                key: const Key('drawer_business_profile_button'),
-                icon: Icons.settings,
-                title: 'Profil Bisnis',
-                color: const Color(0xFF38BDF8),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => BusinessProfileScreen(
+                  ),
+                if (canBusinessProfile)
+                  _buildNavTile(
+                    key: itemKey('drawer_business_profile_button'),
+                    icon: Icons.settings_outlined,
+                    title: 'Info Usaha',
+                    onTap: () => navigate(
+                      AppRoutes.businessProfile,
+                      () => BusinessProfileScreen(
                         tenantService: widget.tenantService,
                       ),
                     ),
-                  );
-                },
-              ),
-              _buildDrawerTile(
-                key: const Key('drawer_whatsapp_settings_button'),
-                icon: Icons.chat_outlined,
-                title: 'Integrasi WhatsApp',
-                color: const Color(0xFF25D366),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => WhatsAppSettingsScreen(
+                  ),
+                if (canWhatsappSettings)
+                  _buildNavTile(
+                    key: itemKey('drawer_whatsapp_settings_button'),
+                    icon: Icons.chat_outlined,
+                    title: 'Hubungkan WhatsApp',
+                    onTap: () => navigate(
+                      AppRoutes.whatsappSettings,
+                      () => WhatsAppSettingsScreen(
                         whatsAppService: _whatsAppService,
                       ),
                     ),
-                  );
-                },
-              ),
-              _buildDrawerTile(
-                key: const Key('drawer_payment_gateway_button'),
-                icon: Icons.account_balance,
-                title: 'Gateway Pembayaran (Admin)',
-                color: const Color(0xFF6366F1),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PaymentGatewaySettingsScreen(
+                  ),
+                if (canSubscription)
+                  _buildNavTile(
+                    key: itemKey('drawer_subscription_button'),
+                    icon: Icons.verified_user_outlined,
+                    title: 'Paket Langganan',
+                    onTap: () => navigate(
+                      AppRoutes.subscription,
+                      () => SubscriptionOverviewScreen(
+                        subscriptionService: _subscriptionService,
+                      ),
+                    ),
+                  ),
+                if (isSuperadmin) ...[
+                  _buildNavTile(
+                    key: itemKey('drawer_superadmin_portal_button'),
+                    icon: Icons.admin_panel_settings_outlined,
+                    title: 'Pengaturan Pusat',
+                    onTap: () => navigate(
+                      AppRoutes.admin,
+                      () => SuperadminPortalScreen(
+                        superadminService: _superadminService,
+                        paymentGatewayService: _paymentGatewayService,
+                        authService: widget.authService,
+                      ),
+                    ),
+                  ),
+                  _buildNavTile(
+                    key: itemKey('drawer_payment_gateway_button'),
+                    icon: Icons.account_balance_outlined,
+                    title: 'Pengaturan Pembayaran',
+                    onTap: () => navigate(
+                      AppRoutes.adminPaymentGateways,
+                      () => PaymentGatewaySettingsScreen(
                         paymentService: _paymentGatewayService,
                         initialTenantId: activeTenant?.id,
                       ),
-                    ),
-                  );
-                },
-              ),
-            ],
-            _buildDrawerTile(
-              key: const Key('drawer_subscription_button'),
-              icon: Icons.verified_user_outlined,
-              title: 'Langganan & Kuota',
-              color: const Color(0xFF38BDF8),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => SubscriptionOverviewScreen(
-                      subscriptionService: _subscriptionService,
+                      arguments: PaymentGatewayRouteArgs(
+                        initialTenantId: activeTenant?.id,
+                      ),
                     ),
                   ),
-                );
-              },
-            ),
-
-            const SizedBox(height: 24),
-          ],
+                ],
+              ],
+            ],
+          ),
         ),
-      ),
+        if (canAi && !isDrawer)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: AppColors.border)),
+            ),
+            child: OutlinedButton.icon(
+              onPressed: _openAiCopilot,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 36),
+                foregroundColor: AppColors.textPrimary,
+              ),
+              icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+              label: const Text(
+                'Tanya Asisten',
+                style: TextStyle(fontSize: 12.8),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
-  Widget _buildDrawerSectionHeader(String title) {
+  Widget _buildNavSectionHeader(String title) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(10, 14, 10, 4),
       child: Text(
         title,
         style: const TextStyle(
-          color: Color(0xFF64748B),
+          color: AppColors.textMuted,
           fontSize: 11,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.1,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
   }
 
-  Widget _buildDrawerTile({
-    required Key key,
+  Widget _buildNavTile({
+    Key? key,
     required IconData icon,
     required String title,
-    required Color color,
     required VoidCallback onTap,
   }) {
     return ListTile(
       key: key,
-      leading: Icon(icon, color: color, size: 22),
+      dense: true,
+      visualDensity: const VisualDensity(vertical: -2),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      hoverColor: AppColors.surfaceHover,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+      leading: Icon(icon, color: AppColors.textSecondary, size: 18),
       title: Text(
         title,
-        style: const TextStyle(color: Colors.white, fontSize: 14),
+        style: const TextStyle(
+          color: AppColors.textLabel,
+          fontSize: 13.2,
+          fontWeight: FontWeight.w500,
+        ),
       ),
-      dense: true,
       onTap: onTap,
     );
   }
 }
-

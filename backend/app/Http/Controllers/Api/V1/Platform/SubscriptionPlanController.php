@@ -117,6 +117,19 @@ class SubscriptionPlanController extends Controller
     }
 
     /**
+     * List all tenants on the platform with active subscription info (Superadmin only).
+     */
+    public function tenants(Request $request): JsonResponse
+    {
+        $tenants = Tenant::query()
+            ->with(['subscriptions' => fn ($q) => $q->with('plan')->latest('created_at')])
+            ->orderBy('name')
+            ->paginate($request->integer('per_page', 50));
+
+        return ApiResponse::success(data: $tenants);
+    }
+
+    /**
      * List tenant subscriptions across the platform.
      */
     public function subscriptions(Request $request): JsonResponse

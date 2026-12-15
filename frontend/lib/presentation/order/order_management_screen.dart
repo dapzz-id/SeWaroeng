@@ -1,16 +1,22 @@
 import 'package:flutter/material.dart';
+
 import '../../core/order/order_models.dart';
 import '../../core/order/order_service.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_theme.dart';
 
+/// Kitchen Display System (KDS) & Table Order Management board synced
+/// with backend `submitted -> accepted -> preparing -> ready -> served -> converted` lifecycle.
 class OrderManagementScreen extends StatefulWidget {
   final OrderService orderService;
   final TenantService tenantService;
+  final void Function(String saleId)? onOpenConvertedSale;
 
   const OrderManagementScreen({
     super.key,
     required this.orderService,
     required this.tenantService,
+    this.onOpenConvertedSale,
   });
 
   @override
@@ -18,6 +24,17 @@ class OrderManagementScreen extends StatefulWidget {
 }
 
 class _OrderManagementScreenState extends State<OrderManagementScreen> {
+  static const _statusOptions = [
+    (null, 'Semua Status'),
+    ('submitted', 'Pesanan Masuk'),
+    ('accepted', 'Diterima'),
+    ('preparing', 'Sedang Dimasak'),
+    ('ready', 'Siap Disajikan'),
+    ('served', 'Sudah Diantar'),
+    ('converted', 'Masuk Kasir'),
+    ('cancelled', 'Dibatalkan'),
+  ];
+
   String? _selectedOutletId;
   String? _selectedStatus;
 
@@ -51,162 +68,254 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     }
   }
 
+  (String label, Color color) _statusBadge(String status) {
+    return switch (status) {
+      'submitted' => ('Pesanan Masuk', AppColors.amber),
+      'accepted' => ('Diterima', AppColors.sky),
+      'preparing' => ('Sedang Dimasak', AppColors.indigo),
+      'ready' => ('Siap Disajikan', AppColors.emerald),
+      'served' => ('Sudah Diantar', AppColors.teal),
+      'converted' => ('Masuk Kasir', AppColors.violet),
+      'cancelled' => ('Dibatalkan', AppColors.rose),
+      _ => (status, AppColors.textMuted),
+    };
+  }
+
+  ({String label, Color color})? _computeSlaBadge(String? createdAt) {
+    if (createdAt == null || createdAt.isEmpty) return null;
+    final parsed = DateTime.tryParse(createdAt);
+    if (parsed == null) return null;
+    final mins = DateTime.now().difference(parsed.toLocal()).inMinutes;
+    if (mins < 0) return null;
+    final color = mins >= 20
+        ? AppColors.rose
+        : (mins >= 10 ? AppColors.amber : AppColors.emerald);
+    return (label: '${mins}m tunggu', color: color);
+  }
+
+  Future<void> _updateStatus(OrderModel order, String newStatus) async {
+    final ok = await widget.orderService.updateOrderStatus(
+      order.id,
+      newStatus,
+      outletId: _selectedOutletId,
+    );
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.orderService.errorMessage ?? 'Gagal memperbarui status.',
+          ),
+          backgroundColor: AppColors.rose,
+        ),
+      );
+    }
+  }
+
+  Future<void> _convertAndOpen(OrderModel order) async {
+    final outletId = _selectedOutletId ?? order.outletId;
+    final saleId = await widget.orderService.convertToSaleAndReturnId(
+      outletId: outletId,
+      orderIds: [order.id],
+    );
+    if (!mounted) return;
+    if (saleId != null) {
+      if (widget.onOpenConvertedSale != null) {
+        widget.onOpenConvertedSale!(saleId);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Pesanan ${order.orderNumber} berhasil dikonversi ke Kasir (Sale $saleId).',
+            ),
+            backgroundColor: AppColors.emeraldDark,
+          ),
+        );
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.orderService.errorMessage ??
+                'Gagal mengonversi pesanan ke POS.',
+          ),
+          backgroundColor: AppColors.rose,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final service = widget.orderService;
-    final orders = service.orders;
     final outlets = widget.tenantService.outlets;
+    final orders = widget.orderService.orders;
+    final activeCount = orders
+        .where((o) =>
+            o.status == 'submitted' ||
+            o.status == 'accepted' ||
+            o.status == 'preparing' ||
+            o.status == 'ready')
+        .length;
 
     return Scaffold(
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
-        title: const Text('Pesanan Online & QR Meja'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Kitchen & Order Board (KDS)'),
+            Text(
+              '$activeCount pesanan aktif perlu diproses',
+              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: 'Muat Ulang',
             onPressed: _loadOrders,
-            tooltip: 'Segarkan',
           ),
         ],
       ),
       body: Column(
         children: [
-          if (service.errorMessage != null)
-            Container(
-              color: Colors.red.shade50,
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline, color: Colors.red.shade700),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      service.errorMessage!,
-                      style: TextStyle(color: Colors.red.shade900),
-                    ),
-                  ),
-                ],
-              ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: const BoxDecoration(
+              color: AppColors.surface,
+              border: Border(bottom: BorderSide(color: AppColors.border)),
             ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
+                if (outlets.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
                     initialValue: _selectedOutletId,
+                    dropdownColor: AppColors.surfaceElevated,
                     decoration: const InputDecoration(
                       labelText: 'Outlet',
                       isDense: true,
-                      border: OutlineInputBorder(),
                     ),
                     items: outlets
-                        .map((o) => DropdownMenuItem(value: o.id, child: Text(o.name)))
+                        .map(
+                          (o) => DropdownMenuItem(
+                            value: o.id,
+                            child: Text(o.name),
+                          ),
+                        )
                         .toList(),
                     onChanged: (val) {
                       setState(() => _selectedOutletId = val);
                       _loadOrders();
                     },
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<String?>(
-                    initialValue: _selectedStatus,
-                    decoration: const InputDecoration(
-                      labelText: 'Status Pesanan',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: null, child: Text('Semua Status')),
-                      DropdownMenuItem(value: 'pending', child: Text('Menunggu Konfirmasi')),
-                      DropdownMenuItem(value: 'confirmed', child: Text('Dikonfirmasi')),
-                      DropdownMenuItem(value: 'preparing', child: Text('Sedang Dimasak')),
-                      DropdownMenuItem(value: 'ready', child: Text('Siap Disajikan')),
-                      DropdownMenuItem(value: 'completed', child: Text('Selesai')),
-                      DropdownMenuItem(value: 'cancelled', child: Text('Dibatalkan')),
-                    ],
-                    onChanged: (val) {
-                      setState(() => _selectedStatus = val);
-                      _loadOrders();
-                    },
+                  const SizedBox(height: 10),
+                ],
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: _statusOptions.map((opt) {
+                      final (code, label) = opt;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _selectedStatus == code,
+                          onSelected: (_) {
+                            setState(() => _selectedStatus = code);
+                            _loadOrders();
+                          },
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ),
               ],
             ),
           ),
           Expanded(
-            child: service.isLoading && orders.isEmpty
+            child: widget.orderService.isLoading && orders.isEmpty
                 ? const Center(child: CircularProgressIndicator())
-                : orders.isEmpty
+                : widget.orderService.errorMessage != null && orders.isEmpty
                     ? Center(
                         child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.receipt_long_outlined, size: 64, color: Colors.grey.shade400),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Belum ada pesanan aktif',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            Text(
+                              widget.orderService.errorMessage!,
+                              style: const TextStyle(color: AppColors.rose),
                             ),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'Pesanan pelanggan dari QR Code meja atau online akan muncul di sini.',
-                              style: TextStyle(color: Colors.grey),
+                            const SizedBox(height: 12),
+                            ElevatedButton(
+                              onPressed: _loadOrders,
+                              child: const Text('Coba Lagi'),
                             ),
                           ],
                         ),
                       )
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: orders.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 12),
-                        itemBuilder: (context, index) {
-                          final order = orders[index];
-                          return _buildOrderCard(order);
-                        },
-                      ),
+                    : orders.isEmpty
+                        ? const Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.kitchen,
+                                    size: 54, color: AppColors.textMuted),
+                                SizedBox(height: 10),
+                                Text(
+                                  'Belum ada pesanan masuk pada antrean ini.',
+                                  style: TextStyle(color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          )
+                        : LayoutBuilder(
+                            builder: (context, constraints) {
+                              if (constraints.maxWidth >= 760) {
+                                return GridView.builder(
+                                  padding: const EdgeInsets.all(16),
+                                  gridDelegate:
+                                      const SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: 420,
+                                    mainAxisSpacing: 14,
+                                    crossAxisSpacing: 14,
+                                    mainAxisExtent: 340,
+                                  ),
+                                  itemCount: orders.length,
+                                  itemBuilder: (_, i) => _buildTicketCard(orders[i]),
+                                );
+                              }
+                              return ListView.separated(
+                                padding: const EdgeInsets.all(16),
+                                itemCount: orders.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: 12),
+                                itemBuilder: (_, i) => _buildTicketCard(orders[i]),
+                              );
+                            },
+                          ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildOrderCard(OrderModel order) {
-    Color statusColor;
-    String statusLabel;
+  Widget _buildTicketCard(OrderModel order) {
+    final (statusLabel, statusColor) = _statusBadge(order.status);
+    final isClosed = order.status == 'converted' || order.status == 'cancelled';
+    final sla = isClosed ? null : _computeSlaBadge(order.createdAt);
 
-    switch (order.status) {
-      case 'confirmed':
-        statusColor = Colors.blue;
-        statusLabel = 'Dikonfirmasi';
-        break;
-      case 'preparing':
-        statusColor = Colors.orange;
-        statusLabel = 'Dimasak';
-        break;
-      case 'ready':
-        statusColor = Colors.teal;
-        statusLabel = 'Siap Saji';
-        break;
-      case 'completed':
-        statusColor = Colors.green;
-        statusLabel = 'Selesai';
-        break;
-      case 'cancelled':
-        statusColor = Colors.red;
-        statusLabel = 'Dibatalkan';
-        break;
-      default:
-        statusColor = Colors.purple;
-        statusLabel = 'Menunggu';
-    }
-
-    final formattedTotal = 'Rp ${(order.totalMinor).toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]}.')}';
-
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: statusColor.withValues(alpha: 0.45),
+          width: 1.5,
+        ),
+        boxShadow: AppCardShadows.soft,
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -214,150 +323,214 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           children: [
             Row(
               children: [
-                Text(
-                  '#${order.orderNumber}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '#${order.orderNumber}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${order.tableName != null ? 'Meja ${order.tableName}' : 'Takeaway / Non-Meja'} • ${(order.source ?? 'qr').toUpperCase()}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                if (order.tableName != null) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade200,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      order.tableName!,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: statusColor),
-                  ),
-                  child: Text(
-                    statusLabel,
-                    style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    AppStatusBadge(label: statusLabel, color: statusColor),
+                    if (sla != null) ...[
+                      const SizedBox(height: 4),
+                      AppStatusBadge(
+                        label: sla.label,
+                        color: sla.color,
+                        icon: Icons.schedule,
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
-            const Divider(height: 20),
-            if (order.items.isNotEmpty) ...[
-              ...order.items.map((item) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
+            const Divider(height: 18),
+            Expanded(
+              child: ListView(
+                shrinkWrap: true,
+                children: order.items.map((item) {
+                  final qty = item.quantity % 1 == 0
+                      ? item.quantity.toInt().toString()
+                      : item.quantity.toString();
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '${item.quantity.toInt()}x',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${qty}x ${item.productName}${item.variantName != null ? ' (${item.variantName})' : ''}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textPrimary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              AppFormatters.rupiah(item.subtotalMinor),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            item.variantName != null
-                                ? '${item.productName} (${item.variantName})'
-                                : item.productName,
+                        if (item.modifierLabels.isNotEmpty)
+                          Text(
+                            '   + ${item.modifierLabels.join(', ')}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.amber,
+                            ),
                           ),
-                        ),
+                        if (item.notes != null && item.notes!.isNotEmpty)
+                          Text(
+                            '   Note: ${item.notes}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontStyle: FontStyle.italic,
+                              color: AppColors.sky,
+                            ),
+                          ),
                       ],
                     ),
-                  )),
-              const SizedBox(height: 8),
-            ],
+                  );
+                }).toList(),
+              ),
+            ),
             if (order.customerNotes != null && order.customerNotes!.isNotEmpty)
               Container(
                 margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
+                  color: AppColors.canvas,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Row(
-                  children: [
-                    Icon(Icons.notes, size: 16, color: Colors.amber.shade900),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Catatan: ${order.customerNotes}',
-                        style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'Catatan Tamu: ${order.customerNotes}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
               ),
+            const Divider(height: 12),
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  formattedTotal,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.teal),
+                const Text(
+                  'Estimasi Bill',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                 ),
-                const Spacer(),
-                if (order.status == 'pending') ...[
-                  FilledButton(
-                    onPressed: () => widget.orderService.updateOrderStatus(
-                      order.id,
-                      'confirmed',
-                      outletId: _selectedOutletId,
-                    ),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-                    ),
-                    child: const Text('Terima', style: TextStyle(fontSize: 12)),
+                Text(
+                  AppFormatters.rupiah(order.totalMinor),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.emerald,
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: () => widget.orderService.updateOrderStatus(
-                      order.id,
-                      'cancelled',
-                      outletId: _selectedOutletId,
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-                    ),
-                    child: const Text('Tolak', style: TextStyle(fontSize: 12, color: Colors.red)),
-                  ),
-                ],
-                if (order.status == 'confirmed')
-                  FilledButton.tonal(
-                    onPressed: () => widget.orderService.updateOrderStatus(
-                      order.id,
-                      'preparing',
-                      outletId: _selectedOutletId,
-                    ),
-                    child: const Text('Mulai Masak', style: TextStyle(fontSize: 12)),
-                  ),
-                if (order.status == 'preparing')
-                  FilledButton.tonal(
-                    onPressed: () => widget.orderService.updateOrderStatus(
-                      order.id,
-                      'ready',
-                      outletId: _selectedOutletId,
-                    ),
-                    child: const Text('Siap Saji', style: TextStyle(fontSize: 12)),
-                  ),
-                if (order.status == 'ready')
-                  FilledButton(
-                    onPressed: () => widget.orderService.convertToSale(
-                      outletId: _selectedOutletId!,
-                      orderIds: [order.id],
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.teal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-                    ),
-                    child: const Text('Proses ke Kasir (Bayar)', style: TextStyle(fontSize: 12)),
-                  ),
+                ),
               ],
             ),
+            const SizedBox(height: 10),
+            _buildOrderActions(order),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildOrderActions(OrderModel order) {
+    final busy = widget.orderService.isLoading;
+    final canConvert = order.status == 'accepted' ||
+        order.status == 'preparing' ||
+        order.status == 'ready' ||
+        order.status == 'served';
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (order.status == 'submitted') ...[
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.emeraldDark,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: busy ? null : () => _updateStatus(order, 'accepted'),
+            icon: const Icon(Icons.check, size: 16),
+            label: const Text('Terima'),
+          ),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(foregroundColor: AppColors.rose),
+            onPressed: busy ? null : () => _updateStatus(order, 'cancelled'),
+            child: const Text('Tolak'),
+          ),
+        ] else if (order.status == 'accepted')
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.indigo,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: busy ? null : () => _updateStatus(order, 'preparing'),
+            icon: const Icon(Icons.soup_kitchen, size: 16),
+            label: const Text('Mulai Masak'),
+          )
+        else if (order.status == 'preparing')
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.emerald,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: busy ? null : () => _updateStatus(order, 'ready'),
+            icon: const Icon(Icons.notifications_active, size: 17),
+            label: const Text('Siap Disajikan'),
+          )
+        else if (order.status == 'ready')
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.teal,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: busy ? null : () => _updateStatus(order, 'served'),
+            icon: const Icon(Icons.room_service, size: 17),
+            label: const Text('Sudah Diantar'),
+          ),
+        if (canConvert)
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.sky,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: busy ? null : () => _convertAndOpen(order),
+            icon: const Icon(Icons.point_of_sale, size: 17),
+            label: const Text('Proses ke Kasir'),
+          ),
+      ],
     );
   }
 }

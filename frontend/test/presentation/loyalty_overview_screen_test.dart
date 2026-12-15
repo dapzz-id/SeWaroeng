@@ -10,7 +10,7 @@ import 'package:http/testing.dart';
 void main() {
   testWidgets('LoyaltyOverviewScreen displays points balance, tier, and Indonesian labels', (tester) async {
     final mockClient = MockClient((request) async {
-      if (request.url.path == '/loyalty/program') {
+      if (request.url.path == '/api/v1/loyalty/program') {
         return http.Response(
           jsonEncode({
             'data': {
@@ -31,7 +31,7 @@ void main() {
         );
       }
 
-      if (request.url.path == '/loyalty/tiers') {
+      if (request.url.path == '/api/v1/loyalty/tiers') {
         return http.Response(
           jsonEncode({
             'data': [
@@ -59,7 +59,7 @@ void main() {
         );
       }
 
-      if (request.url.path == '/loyalty/rewards') {
+      if (request.url.path == '/api/v1/loyalty/rewards') {
         return http.Response(
           jsonEncode({
             'data': [
@@ -81,7 +81,7 @@ void main() {
         );
       }
 
-      if (request.url.path == '/loyalty/customers/cust-1/account') {
+      if (request.url.path == '/api/v1/loyalty/customers/cust-1/account') {
         return http.Response(
           jsonEncode({
             'data': {
@@ -110,7 +110,7 @@ void main() {
         );
       }
 
-      if (request.url.path == '/loyalty/customers/cust-1/vouchers') {
+      if (request.url.path == '/api/v1/loyalty/customers/cust-1/vouchers') {
         return http.Response(
           jsonEncode({
             'data': [
@@ -130,7 +130,7 @@ void main() {
         );
       }
 
-      if (request.url.path.startsWith('/loyalty/customers/cust-1/ledger')) {
+      if (request.url.path.startsWith('/api/v1/loyalty/customers/cust-1/ledger')) {
         return http.Response(
           jsonEncode({
             'data': [

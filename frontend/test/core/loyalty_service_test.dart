@@ -9,7 +9,7 @@ void main() {
   group('LoyaltyService Tests', () {
     test('getProgram parses program configuration correctly', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/loyalty/program' && request.method == 'GET') {
+        if (request.url.path == '/api/v1/loyalty/program' && request.method == 'GET') {
           return http.Response(
             jsonEncode({
               'data': {
@@ -44,7 +44,7 @@ void main() {
 
     test('getCustomerAccount parses account, tier and balance', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/loyalty/customers/cust-123/account') {
+        if (request.url.path == '/api/v1/loyalty/customers/cust-123/account') {
           return http.Response(
             jsonEncode({
               'data': {
@@ -88,7 +88,7 @@ void main() {
 
     test('redeemReward sends reward ID and parses issued voucher', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/loyalty/customers/cust-123/redeem' && request.method == 'POST') {
+        if (request.url.path == '/api/v1/loyalty/customers/cust-123/redeem' && request.method == 'POST') {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expect(body['reward_id'], equals('rew-1'));
 
@@ -122,7 +122,7 @@ void main() {
 
     test('validateVoucher returns authoritative server discount', () async {
       final mockClient = MockClient((request) async {
-        if (request.url.path == '/loyalty/vouchers/validate' && request.method == 'POST') {
+        if (request.url.path == '/api/v1/loyalty/vouchers/validate' && request.method == 'POST') {
           return http.Response(
             jsonEncode({
               'data': {

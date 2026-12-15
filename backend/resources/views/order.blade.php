@@ -104,11 +104,81 @@
 
         /* Search & Categories */
         .controls-bar {
-            padding: 16px 20px 8px;
+            padding: 14px 20px 8px;
             position: sticky;
-            top: 110px;
+            top: 106px;
             background: var(--bg-base);
             z-index: 30;
+            border-bottom: 1px solid rgba(226, 232, 240, 0.7);
+        }
+
+        .search-box {
+            width: 100%;
+            padding: 10px 14px;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border);
+            background: white;
+            font-family: inherit;
+            font-size: 13px;
+            margin-bottom: 10px;
+            outline: none;
+        }
+
+        .search-box:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.12);
+        }
+
+        .active-order-banner {
+            display: none;
+            margin: 12px 20px 0;
+            padding: 12px 16px;
+            border-radius: var(--radius-md);
+            background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+            border: 1px solid #6ee7b7;
+            color: #065f46;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .option-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 14px;
+            border-radius: var(--radius-full);
+            border: 1px solid var(--border);
+            background: #f8fafc;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            margin: 4px 6px 4px 0;
+            transition: all 0.15s ease;
+        }
+
+        .option-chip.selected {
+            background: var(--primary-light);
+            border-color: var(--primary);
+            color: var(--primary-dark);
+        }
+
+        .modifier-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            margin-bottom: 8px;
+            cursor: pointer;
+        }
+
+        .modifier-row.selected {
+            border-color: var(--primary);
+            background: var(--primary-light);
         }
 
         .category-scroll {
@@ -562,11 +632,17 @@
             </div>
         </header>
 
-        <!-- Category Bar -->
+        <!-- Category & Search Bar -->
         <div class="controls-bar" id="controlsBar">
+            <input type="search" id="menuSearchInput" class="search-box" placeholder="Cari menu favoritmu..." oninput="applyFilters()">
             <div class="category-scroll" id="categoryTabs">
-                <div class="cat-chip active" data-cat="all">Semua Menu</div>
+                <div class="cat-chip active" data-cat="all" onclick="filterCategory('all', this)">Semua Menu</div>
             </div>
+        </div>
+
+        <div class="active-order-banner" id="activeOrderBanner" onclick="reopenActiveOrder()">
+            <span>🔥 Pesanan aktif: <span id="bannerOrderNum"></span></span>
+            <span>Pantau Status →</span>
         </div>
 
         <!-- Main Content Area -->
@@ -635,8 +711,37 @@
                     </div>
                 </div>
 
-                <button type="button" class="btn-submit-order" style="margin-top: 20px;" onclick="location.reload();">
-                    Pesan Lagi
+                <button type="button" class="btn-submit-order" style="margin-top: 20px;" onclick="backToMenu()">
+                    Pesan Tambahan
+                </button>
+            </div>
+        </div>
+
+        <!-- Product Customization (Variant & Modifier) Modal -->
+        <div class="modal-overlay" id="productModal">
+            <div class="bottom-sheet">
+                <div class="sheet-header">
+                    <div>
+                        <h2 class="sheet-title" id="prodModalTitle">Menu</h2>
+                        <p id="prodModalDesc" style="font-size: 12px; color: var(--text-muted); margin-top: 2px;"></p>
+                    </div>
+                    <button type="button" class="btn-close" onclick="closeProductModal()">✕</button>
+                </div>
+
+                <div id="prodVariantsSection" style="margin-bottom: 14px;">
+                    <div class="form-label">Pilih Varian</div>
+                    <div id="prodVariantsList"></div>
+                </div>
+
+                <div id="prodModifiersSection" style="margin-bottom: 14px;"></div>
+
+                <div class="form-group">
+                    <label class="form-label">Catatan Menu (Opsional)</label>
+                    <input type="text" id="prodItemNotes" class="form-input" placeholder="Misal: Less ice, tidak pedas, pisah sambal">
+                </div>
+
+                <button type="button" class="btn-submit-order" id="btnConfirmAddProduct" onclick="confirmAddProduct()">
+                    Tambah ke Keranjang • <span id="prodModalPrice">Rp 0</span>
                 </button>
             </div>
         </div>
@@ -689,9 +794,14 @@
         const QR_TOKEN = "{{ $token }}";
         let tableData = null;
         let menuProducts = [];
+        let activeCategory = 'all';
         let cart = [];
         let pollingTimer = null;
         let clientOrderIdempotencyKey = generateUUID();
+        let activeModalProduct = null;
+        let selectedModalVariant = null;
+        let selectedModalModifiers = {};
+        let activeOrderRef = null;
 
         function generateUUID() {
             return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
@@ -759,14 +869,25 @@
         }
 
         function filterCategory(category, activeEl) {
+            activeCategory = category;
             document.querySelectorAll('.cat-chip').forEach(el => el.classList.remove('active'));
             activeEl.classList.add('active');
+            applyFilters();
+        }
 
-            if (category === 'all') {
-                renderProducts(menuProducts);
-            } else {
-                renderProducts(menuProducts.filter(p => p.category === category));
+        function applyFilters() {
+            const q = (document.getElementById('menuSearchInput')?.value || '').trim().toLowerCase();
+            let filtered = menuProducts;
+            if (activeCategory !== 'all') {
+                filtered = filtered.filter(p => p.category === activeCategory);
             }
+            if (q.length > 0) {
+                filtered = filtered.filter(p =>
+                    (p.name || '').toLowerCase().includes(q) ||
+                    (p.description || '').toLowerCase().includes(q)
+                );
+            }
+            renderProducts(filtered);
         }
 
         function renderProducts(products) {
@@ -782,51 +903,160 @@
             products.forEach(p => {
                 const defaultVariant = p.variants?.find(v => v.is_default) || p.variants?.[0];
                 const price = defaultVariant ? defaultVariant.price_minor : 0;
+                const hasCustomizations = (p.variants?.length || 0) > 1 || (p.modifier_groups?.length || 0) > 0;
 
                 const card = document.createElement('div');
                 card.className = 'product-card';
+                card.onclick = () => openProductModal(p.id);
                 card.innerHTML = `
                     <div class="product-info">
                         <div class="product-name">${escapeHtml(p.name)}</div>
-                        <div class="product-desc">${escapeHtml(p.description || '')}</div>
-                        <div class="product-price">${formatRupiah(price)}</div>
+                        <div class="product-desc">${escapeHtml(p.description || (hasCustomizations ? 'Tersedia pilihan varian & topping' : ''))}</div>
+                        <div class="product-price">${p.variants?.length > 1 ? 'Mulai ' : ''}${formatRupiah(price)}</div>
                     </div>
-                    <button class="btn-add" onclick="addToCart('${p.id}', '${defaultVariant?.id}')">+ Tambah</button>
+                    <button type="button" class="btn-add" onclick="event.stopPropagation(); ${hasCustomizations ? `openProductModal('${p.id}')` : `addToCartQuick('${p.id}')`}">${hasCustomizations ? 'Pilih' : '+ Tambah'}</button>
                 `;
                 container.appendChild(card);
             });
         }
 
-        function addToCart(productId, variantId) {
+        function addToCartQuick(productId) {
             const product = menuProducts.find(p => p.id === productId);
             if (!product) return;
+            const variant = product.variants?.find(v => v.is_default) || product.variants?.[0];
+            if (!variant) return;
+            pushCartItem(product, variant, [], null);
+        }
 
-            const variant = product.variants.find(v => v.id === variantId) || product.variants[0];
-            const existing = cart.find(item => item.product_variant_id === variant.id);
+        function openProductModal(productId) {
+            const product = menuProducts.find(p => p.id === productId);
+            if (!product) return;
+            activeModalProduct = product;
+            selectedModalVariant = product.variants?.find(v => v.is_default) || product.variants?.[0];
+            selectedModalModifiers = {};
+            document.getElementById('prodModalTitle').textContent = product.name;
+            document.getElementById('prodModalDesc').textContent = product.description || '';
+            document.getElementById('prodItemNotes').value = '';
+
+            renderProductModalOptions();
+            document.getElementById('productModal').classList.add('open');
+        }
+
+        function closeProductModal() {
+            document.getElementById('productModal').classList.remove('open');
+        }
+
+        function renderProductModalOptions() {
+            const varList = document.getElementById('prodVariantsList');
+            varList.innerHTML = '';
+            const variants = activeModalProduct?.variants || [];
+            document.getElementById('prodVariantsSection').style.display = variants.length > 0 ? 'block' : 'none';
+
+            variants.forEach(v => {
+                const chip = document.createElement('span');
+                chip.className = 'option-chip' + (selectedModalVariant?.id === v.id ? ' selected' : '');
+                chip.textContent = `${v.name} (${formatRupiah(v.price_minor)})`;
+                chip.onclick = () => {
+                    selectedModalVariant = v;
+                    renderProductModalOptions();
+                };
+                varList.appendChild(chip);
+            });
+
+            const modSec = document.getElementById('prodModifiersSection');
+            modSec.innerHTML = '';
+            const groups = activeModalProduct?.modifier_groups || [];
+            groups.forEach(g => {
+                const isSingle = g.selection_type === 'single' || g.max_selection === 1;
+                const grpDiv = document.createElement('div');
+                grpDiv.style.marginBottom = '12px';
+                const label = document.createElement('div');
+                label.className = 'form-label';
+                label.textContent = `${g.name} ${g.is_required ? '(Wajib)' : '(Opsional)'}`;
+                grpDiv.appendChild(label);
+
+                (g.modifiers || []).forEach(m => {
+                    const isSelected = Boolean((selectedModalModifiers[g.id] || []).find(item => item.id === m.id));
+                    const row = document.createElement('div');
+                    row.className = 'modifier-row' + (isSelected ? ' selected' : '');
+                    row.innerHTML = `
+                        <span style="font-size: 13px; font-weight: 600;">${escapeHtml(m.name)}</span>
+                        <span style="font-size: 12px; font-weight: 700; color: var(--primary);">${m.price_delta > 0 ? '+' + formatRupiah(m.price_delta) : 'Gratis'}</span>
+                    `;
+                    row.onclick = () => {
+                        const current = selectedModalModifiers[g.id] || [];
+                        if (isSingle) {
+                            selectedModalModifiers[g.id] = isSelected ? [] : [m];
+                        } else {
+                            if (isSelected) {
+                                selectedModalModifiers[g.id] = current.filter(item => item.id !== m.id);
+                            } else {
+                                if (!g.max_selection || current.length < g.max_selection) {
+                                    selectedModalModifiers[g.id] = [...current, m];
+                                }
+                            }
+                        }
+                        renderProductModalOptions();
+                    };
+                    grpDiv.appendChild(row);
+                });
+                modSec.appendChild(grpDiv);
+            });
+
+            let total = selectedModalVariant ? selectedModalVariant.price_minor : 0;
+            Object.values(selectedModalModifiers).flat().forEach(m => { total += Number(m.price_delta || 0); });
+            document.getElementById('prodModalPrice').textContent = formatRupiah(total);
+        }
+
+        function confirmAddProduct() {
+            if (!activeModalProduct || !selectedModalVariant) return;
+            const groups = activeModalProduct.modifier_groups || [];
+            for (const g of groups) {
+                const chosen = selectedModalModifiers[g.id] || [];
+                const minReq = g.is_required ? Math.max(1, g.min_selection || 1) : (g.min_selection || 0);
+                if (chosen.length < minReq) {
+                    alert(`Silakan pilih minimal ${minReq} opsi untuk "${g.name}".`);
+                    return;
+                }
+            }
+
+            const chosenMods = Object.values(selectedModalModifiers).flat();
+            const note = document.getElementById('prodItemNotes').value.trim() || null;
+            pushCartItem(activeModalProduct, selectedModalVariant, chosenMods, note);
+            closeProductModal();
+        }
+
+        function pushCartItem(product, variant, modifiers, notes) {
+            const modIds = modifiers.map(m => m.id).sort().join(',');
+            const cartKey = `${variant.id}|${modIds}|${notes || ''}`;
+            const modExtra = modifiers.reduce((s, m) => s + Number(m.price_delta || 0), 0);
+            const existing = cart.find(item => item.cart_key === cartKey);
 
             if (existing) {
                 existing.quantity += 1;
             } else {
                 cart.push({
+                    cart_key: cartKey,
                     product_id: product.id,
                     product_variant_id: variant.id,
                     product_name: product.name,
                     variant_name: variant.name,
-                    price_minor: variant.price_minor,
+                    price_minor: Number(variant.price_minor || 0) + modExtra,
+                    modifiers: modifiers.map(m => ({ modifier_id: m.id, name: m.name, quantity: 1 })),
+                    notes: notes,
                     quantity: 1
                 });
             }
-
             updateCartUI();
         }
 
-        function updateCartQty(variantId, delta) {
-            const item = cart.find(i => i.product_variant_id === variantId);
+        function updateCartQty(cartKey, delta) {
+            const item = cart.find(i => i.cart_key === cartKey);
             if (!item) return;
 
             item.quantity += delta;
             if (item.quantity <= 0) {
-                cart = cart.filter(i => i.product_variant_id !== variantId);
+                cart = cart.filter(i => i.cart_key !== cartKey);
             }
 
             updateCartUI();
@@ -863,16 +1093,18 @@
             list.innerHTML = '';
 
             cart.forEach(item => {
+                const modNames = (item.modifiers || []).map(m => m.name).join(', ');
+                const subtitleParts = [item.variant_name, modNames, item.notes ? `Catatan: ${item.notes}` : ''].filter(Boolean);
                 const row = document.createElement('div');
                 row.className = 'cart-item';
                 row.innerHTML = `
                     <div>
                         <div class="cart-item-title">${escapeHtml(item.product_name)}</div>
-                        <div class="cart-item-subtitle">${escapeHtml(item.variant_name)}</div>
+                        <div class="cart-item-subtitle">${escapeHtml(subtitleParts.join(' • '))}</div>
                         <div class="qty-controls">
-                            <button class="qty-btn" onclick="updateCartQty('${item.product_variant_id}', -1)">-</button>
+                            <button class="qty-btn" onclick="updateCartQty('${escapeHtml(item.cart_key)}', -1)">-</button>
                             <span style="font-weight: 700; font-size: 14px;">${item.quantity}</span>
-                            <button class="qty-btn" onclick="updateCartQty('${item.product_variant_id}', 1)">+</button>
+                            <button class="qty-btn" onclick="updateCartQty('${escapeHtml(item.cart_key)}', 1)">+</button>
                         </div>
                     </div>
                     <div class="cart-item-price">${formatRupiah(item.price_minor * item.quantity)}</div>
@@ -895,7 +1127,9 @@
             const payload = {
                 items: cart.map(i => ({
                     product_variant_id: i.product_variant_id,
-                    quantity: i.quantity
+                    quantity: i.quantity,
+                    notes: i.notes || null,
+                    modifiers: (i.modifiers || []).map(m => ({ modifier_id: m.modifier_id, quantity: m.quantity }))
                 })),
                 customer_name: document.getElementById('custNameInput').value.trim() || null,
                 customer_notes: document.getElementById('custNotesInput').value.trim() || null,
@@ -915,13 +1149,21 @@
                 const result = await res.json();
 
                 if (res.status === 201 && result.data) {
+                    cart = [];
+                    clientOrderIdempotencyKey = generateUUID();
+                    updateCartUI();
                     closeCartModal();
+                    btn.disabled = false;
+                    btnText.textContent = 'Kirim Pesanan ke Dapur';
+                    spinner.style.display = 'none';
+
                     if (result.data.order_number && result.data.tracking_token) {
+                        activeOrderRef = {
+                            order_number: result.data.order_number,
+                            tracking_token: result.data.tracking_token
+                        };
                         try {
-                            sessionStorage.setItem('active_order_' + QR_TOKEN, JSON.stringify({
-                                order_number: result.data.order_number,
-                                tracking_token: result.data.tracking_token
-                            }));
+                            sessionStorage.setItem('active_order_' + QR_TOKEN, JSON.stringify(activeOrderRef));
                         } catch (e) {}
                     }
                     showOrderStatus(result.data.order_number, result.data.tracking_token);
@@ -939,11 +1181,30 @@
             }
         }
 
+        function backToMenu() {
+            if (pollingTimer) clearTimeout(pollingTimer);
+            document.getElementById('orderStatusSection').style.display = 'none';
+            document.getElementById('controlsBar').style.display = 'block';
+            document.getElementById('menuContainer').style.display = 'block';
+            if (activeOrderRef?.order_number) {
+                document.getElementById('bannerOrderNum').textContent = activeOrderRef.order_number;
+                document.getElementById('activeOrderBanner').style.display = 'flex';
+            }
+        }
+
+        function reopenActiveOrder() {
+            if (activeOrderRef?.order_number && activeOrderRef?.tracking_token) {
+                showOrderStatus(activeOrderRef.order_number, activeOrderRef.tracking_token);
+            }
+        }
+
         function showOrderStatus(orderNumber, trackingToken) {
+            activeOrderRef = { order_number: orderNumber, tracking_token: trackingToken };
             document.getElementById('mainHeader').style.display = 'block';
             document.getElementById('controlsBar').style.display = 'none';
+            document.getElementById('activeOrderBanner').style.display = 'none';
             document.getElementById('menuContainer').style.display = 'none';
-            document.getElementById('floatingCart').style.display = 'none';
+            document.getElementById('floatingCart').classList.remove('visible');
             document.getElementById('orderStatusSection').style.display = 'block';
             document.getElementById('orderNumberTitle').textContent = orderNumber;
 

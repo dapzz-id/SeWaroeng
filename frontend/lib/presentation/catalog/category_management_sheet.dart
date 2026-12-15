@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/catalog/catalog_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class CategoryManagementSheet extends StatefulWidget {
   final CatalogService catalogService;
@@ -93,31 +94,31 @@ class _CategoryManagementSheetState extends State<CategoryManagementSheet> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Kelola Kategori',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1E293B),
+                    Text(
+                      'Kelola Kategori',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-              const Divider(),
-              const SizedBox(height: 8),
-
-              // Creation Form
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
                 ),
+                const Divider(),
+                const SizedBox(height: 8),
+
+                // Creation Form
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.border),
+                  ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -244,8 +245,8 @@ class _CategoryManagementSheetState extends State<CategoryManagementSheet> {
                               style: TextStyle(
                                 fontWeight: isChild
                                     ? FontWeight.normal
-                                    : FontWeight.w600,
-                                color: const Color(0xFF1E293B),
+                                    : FontWeight.w700,
+                                color: AppColors.textPrimary,
                               ),
                             ),
                             subtitle: Text('slug: ${cat.slug}'),

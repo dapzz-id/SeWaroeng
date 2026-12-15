@@ -99,8 +99,8 @@ Route::get('/health', function () {
 
 // Identity & Authentication Routes
 Route::prefix('auth')->group(function () {
-    Route::post('/register', [AuthController::class, 'register']);
-    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:auth-register');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
 
     Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::post('/logout', [AuthController::class, 'logout']);
@@ -123,7 +123,7 @@ Route::prefix('public/tables')->group(function () {
 
 // Authenticated User Profile with Memberships
 Route::middleware(['auth:sanctum', 'active'])->get('/me', function (Request $request) {
-    $user = $request->user()->load(['memberships.tenant', 'memberships.role']);
+    $user = $request->user()->load(['memberships.tenant', 'memberships.role.permissions']);
 
     return ApiResponse::success(data: [
         'id' => $user->id,
@@ -131,6 +131,7 @@ Route::middleware(['auth:sanctum', 'active'])->get('/me', function (Request $req
         'email' => $user->email,
         'phone_number' => $user->phone_number,
         'is_active' => $user->is_active,
+        'is_superadmin' => $user->isSuperadmin(),
         'memberships' => $user->memberships->map(fn ($m) => [
             'id' => $m->id,
             'tenant_id' => $m->tenant_id,
@@ -138,6 +139,7 @@ Route::middleware(['auth:sanctum', 'active'])->get('/me', function (Request $req
             'role' => $m->role->slug,
             'outlet_access' => $m->outlet_access,
             'assigned_outlet_ids' => $m->assigned_outlet_ids,
+            'permissions' => $m->resolveEffectivePermissions(),
         ]),
     ]);
 });
@@ -543,6 +545,7 @@ Route::middleware(['auth:sanctum', 'active', 'platform.superadmin'])->prefix('pl
     Route::post('/tenants/{tenant}/payment-connections/{provider}/verify', [PaymentProviderController::class, 'verifyConnection']);
 
     // Platform Subscription Catalog & Tenant Management (Phase 1J)
+    Route::get('/tenants', [SubscriptionPlanController::class, 'tenants']);
     Route::get('/subscription-plans', [SubscriptionPlanController::class, 'index']);
     Route::post('/subscription-plans', [SubscriptionPlanController::class, 'store']);
     Route::patch('/subscription-plans/{id}', [SubscriptionPlanController::class, 'update']);

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/catalog/catalog_service.dart';
+import '../../core/theme/app_theme.dart';
 
 class ModifierManagementSheet extends StatefulWidget {
   final CatalogService catalogService;
@@ -133,9 +134,9 @@ class _ModifierManagementSheetState extends State<ModifierManagementSheet> {
                   const Text(
                     'Kelola Modifier / Opsi Tambahan',
                     style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1E293B),
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
                     ),
                   ),
                   IconButton(
@@ -153,9 +154,9 @@ class _ModifierManagementSheetState extends State<ModifierManagementSheet> {
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                        color: AppColors.surfaceElevated,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.border),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -163,9 +164,9 @@ class _ModifierManagementSheetState extends State<ModifierManagementSheet> {
                           const Text(
                             'Buat Grup Modifier Baru',
                             style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                              color: Color(0xFF0F766E),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15.5,
+                              color: AppColors.emerald,
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -332,9 +333,9 @@ class _ModifierManagementSheetState extends State<ModifierManagementSheet> {
                     const Text(
                       'Grup Modifier Terdaftar',
                       style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF334155),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 8),

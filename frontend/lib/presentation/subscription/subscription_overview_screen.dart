@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:frontend/core/subscription/subscription_models.dart';
 import 'package:frontend/core/subscription/subscription_service.dart';
+import 'package:frontend/core/theme/app_theme.dart';
 
 class SubscriptionOverviewScreen extends StatefulWidget {
   final SubscriptionService subscriptionService;
@@ -29,6 +30,7 @@ class _SubscriptionOverviewScreenState extends State<SubscriptionOverviewScreen>
         final service = widget.subscriptionService;
 
         return Scaffold(
+          backgroundColor: AppColors.canvas,
           appBar: AppBar(
             title: const Text('Langganan & Kuota'),
             actions: [
@@ -245,8 +247,8 @@ class _SubscriptionOverviewScreenState extends State<SubscriptionOverviewScreen>
               Text(
                 '${item.current} / $limitStr',
                 style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: isNearLimit ? Colors.red.shade700 : Colors.black87,
+                  fontWeight: FontWeight.w700,
+                  color: isNearLimit ? AppColors.rose : AppColors.textPrimary,
                 ),
               ),
             ],
@@ -254,11 +256,11 @@ class _SubscriptionOverviewScreenState extends State<SubscriptionOverviewScreen>
           const SizedBox(height: 6),
           LinearProgressIndicator(
             value: progress,
-            backgroundColor: Colors.grey.shade200,
+            backgroundColor: AppColors.border,
             valueColor: AlwaysStoppedAnimation<Color>(
-              isNearLimit ? Colors.red : Theme.of(context).primaryColor,
+              isNearLimit ? AppColors.rose : AppColors.emerald,
             ),
-            minHeight: 6,
+            minHeight: 7,
           ),
         ],
       ),
@@ -305,8 +307,8 @@ class _SubscriptionOverviewScreenState extends State<SubscriptionOverviewScreen>
                 title: Text(
                   entry.value,
                   style: TextStyle(
-                    color: isEnabled ? Colors.black87 : Colors.grey.shade500,
-                    fontWeight: isEnabled ? FontWeight.w500 : FontWeight.normal,
+                    color: isEnabled ? AppColors.textPrimary : AppColors.textMuted,
+                    fontWeight: isEnabled ? FontWeight.w600 : FontWeight.normal,
                   ),
                 ),
                 trailing: isEnabled
@@ -351,7 +353,10 @@ class _SubscriptionOverviewScreenState extends State<SubscriptionOverviewScreen>
             child: const Text('Kembali'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.rose,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () async {
               Navigator.pop(ctx);
               final success = await service.cancelSubscription();

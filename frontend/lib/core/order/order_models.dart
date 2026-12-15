@@ -7,6 +7,7 @@ class OrderItemModel {
   final int unitPriceMinor;
   final int subtotalMinor;
   final String? notes;
+  final List<String> modifierLabels;
 
   const OrderItemModel({
     required this.id,
@@ -17,9 +18,22 @@ class OrderItemModel {
     required this.unitPriceMinor,
     required this.subtotalMinor,
     this.notes,
+    this.modifierLabels = const [],
   });
 
   factory OrderItemModel.fromJson(Map<String, dynamic> json) {
+    final rawMods = json['modifiers'] as List<dynamic>? ?? const [];
+    final modLabels = rawMods
+        .map((m) {
+          if (m is String) return m;
+          if (m is Map<String, dynamic>) {
+            return (m['name'] ?? m['modifier_name'] ?? m['label'] ?? '').toString();
+          }
+          return '';
+        })
+        .where((s) => s.isNotEmpty)
+        .toList();
+
     return OrderItemModel(
       id: json['id'] as String? ?? '',
       productVariantId: json['product_variant_id'] as String?,
@@ -29,6 +43,7 @@ class OrderItemModel {
       unitPriceMinor: json['unit_price_minor'] as int? ?? 0,
       subtotalMinor: json['subtotal_minor'] as int? ?? 0,
       notes: json['notes'] as String?,
+      modifierLabels: modLabels,
     );
   }
 
@@ -41,6 +56,7 @@ class OrderItemModel {
         'unit_price_minor': unitPriceMinor,
         'subtotal_minor': subtotalMinor,
         'notes': notes,
+        'modifiers': modifierLabels,
       };
 }
 
@@ -50,8 +66,9 @@ class OrderModel {
   final String outletId;
   final String? tableId;
   final String? tableName;
+  final String? saleId;
   final String orderNumber;
-  final String status; // 'pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'
+  final String status; // 'submitted', 'accepted', 'preparing', 'ready', 'served', 'converted', 'cancelled'
   final int totalMinor;
   final String? customerNotes;
   final String? source;
@@ -64,6 +81,7 @@ class OrderModel {
     required this.outletId,
     this.tableId,
     this.tableName,
+    this.saleId,
     required this.orderNumber,
     required this.status,
     required this.totalMinor,
@@ -82,8 +100,9 @@ class OrderModel {
       tableName: json['table'] is Map<String, dynamic>
           ? (json['table']['name'] as String?)
           : null,
+      saleId: json['sale_id'] as String?,
       orderNumber: json['order_number'] as String? ?? '',
-      status: json['status'] as String? ?? 'pending',
+      status: json['status'] as String? ?? 'submitted',
       totalMinor: json['total_minor'] as int? ?? 0,
       customerNotes: json['customer_notes'] as String?,
       source: json['source'] as String?,
@@ -100,6 +119,7 @@ class OrderModel {
         'tenant_id': tenantId,
         'outlet_id': outletId,
         'table_id': tableId,
+        'sale_id': saleId,
         'order_number': orderNumber,
         'status': status,
         'total_minor': totalMinor,

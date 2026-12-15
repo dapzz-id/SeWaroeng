@@ -15,6 +15,7 @@ class AuthUser {
   final String email;
   final String? phoneNumber;
   final bool isActive;
+  final bool isSuperadmin;
 
   const AuthUser({
     required this.id,
@@ -22,6 +23,7 @@ class AuthUser {
     required this.email,
     this.phoneNumber,
     this.isActive = true,
+    this.isSuperadmin = false,
   });
 
   factory AuthUser.fromJson(Map<String, dynamic> json) {
@@ -31,6 +33,7 @@ class AuthUser {
       email: json['email'] as String,
       phoneNumber: json['phone_number'] as String?,
       isActive: json['is_active'] as bool? ?? true,
+      isSuperadmin: json['is_superadmin'] as bool? ?? false,
     );
   }
 
@@ -40,6 +43,7 @@ class AuthUser {
     'email': email,
     'phone_number': phoneNumber,
     'is_active': isActive,
+    'is_superadmin': isSuperadmin,
   };
 }
 

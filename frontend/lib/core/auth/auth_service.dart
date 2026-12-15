@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../device/device_service.dart';
+import '../security/security_validator.dart';
 import 'auth_state.dart';
 import 'token_storage.dart';
 
@@ -21,6 +22,11 @@ class AuthService extends ChangeNotifier {
   void _setState(AuthState newState) {
     _state = newState;
     notifyListeners();
+  }
+
+  @visibleForTesting
+  void setAuthenticatedUserForTesting(AuthUser user, {String token = 'test-token'}) {
+    _setState(AuthState.authenticated(user: user, token: token));
   }
 
   /// Restores session on app launch from secure storage.
@@ -57,6 +63,90 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  void clearError() {
+    if (_state.status == AuthStatus.error ||
+        _state.status == AuthStatus.sessionExpired) {
+      _setState(AuthState.unauthenticated());
+    }
+  }
+
+  /// Registers a new user account via POST /api/v1/auth/register (Argon2id + Audit Log).
+  Future<bool> register({
+    required String name,
+    required String email,
+    String? phoneNumber,
+    required String password,
+  }) async {
+    _setState(AuthState.authenticating());
+
+    try {
+      final deviceId = await deviceService.getOrCreateDeviceId();
+      final cleanName = SecurityValidator.sanitizeInput(name);
+      final cleanEmail = SecurityValidator.sanitizeInput(email).toLowerCase();
+      final cleanPhone = phoneNumber == null
+          ? ''
+          : SecurityValidator.sanitizeInput(phoneNumber);
+
+      final payload = <String, dynamic>{
+        'name': cleanName,
+        'email': cleanEmail,
+        'password': password,
+        'device_id': deviceId,
+        'device_name': kIsWeb ? 'SeWaroeng Web Client' : 'SeWaroeng Mobile Client',
+        'platform': kIsWeb ? 'web' : 'flutter',
+      };
+      if (cleanPhone.isNotEmpty) {
+        payload['phone_number'] = cleanPhone;
+      }
+
+      final response = await apiClient.post<Map<String, dynamic>>(
+        '/api/v1/auth/register',
+        body: payload,
+      );
+
+      if (response.isSuccess && response.data != null) {
+        final token = response.data!['token'] as String;
+        final userData = response.data!['user'] as Map<String, dynamic>;
+        final user = AuthUser.fromJson(userData);
+
+        await tokenStorage.saveToken(token);
+        await tokenStorage.saveUser(user.toJson());
+
+        _setState(AuthState.authenticated(user: user, token: token));
+        return true;
+      }
+
+      final mappedMessage = _mapErrorMessage(
+        response.code,
+        _extractValidationMessage(response) ?? response.message,
+      );
+      _setState(AuthState.error(message: mappedMessage, code: response.code));
+      return false;
+    } catch (_) {
+      _setState(
+        AuthState.error(
+          message:
+              'Unable to reach the server. Please check your internet connection.',
+        ),
+      );
+      return false;
+    }
+  }
+
+  String? _extractValidationMessage(ApiResponse<Map<String, dynamic>> response) {
+    final errors = response.errors;
+    if (errors == null || errors.isEmpty) return null;
+    for (final value in errors.values) {
+      if (value is List && value.isNotEmpty) {
+        return value.first.toString();
+      }
+      if (value is String && value.isNotEmpty) {
+        return value;
+      }
+    }
+    return null;
+  }
+
   /// Authenticates user credentials against the server.
   Future<bool> login({
     required String identity,
@@ -70,11 +160,11 @@ class AuthService extends ChangeNotifier {
       final response = await apiClient.post<Map<String, dynamic>>(
         '/api/v1/auth/login',
         body: {
-          'identity': identity.trim(),
+          'identity': SecurityValidator.sanitizeInput(identity),
           'password': password,
           'device_id': deviceId,
-          'device_name': 'SeWaroeng Mobile Client',
-          'platform': 'flutter',
+          'device_name': kIsWeb ? 'SeWaroeng Web Client' : 'SeWaroeng Mobile Client',
+          'platform': kIsWeb ? 'web' : 'flutter',
         },
       );
 

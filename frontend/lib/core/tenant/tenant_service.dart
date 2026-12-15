@@ -296,6 +296,7 @@ class TenantService extends ChangeNotifier {
     double? longitude,
     String? timezone,
     Map<String, dynamic>? operatingHours,
+    Map<String, dynamic>? settings,
     String? idempotencyKey,
   }) async {
     if (_activeTenant == null) return false;
@@ -323,6 +324,7 @@ class TenantService extends ChangeNotifier {
           'longitude': ?longitude,
           'timezone': ?timezone,
           'operating_hours': ?operatingHours,
+          'settings': ?settings,
         },
       );
 

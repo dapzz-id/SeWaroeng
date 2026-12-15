@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/inventory/inventory_service.dart';
 import '../../core/purchasing/purchasing_models.dart';
 import '../../core/purchasing/purchasing_service.dart';
+import '../../core/theme/app_theme.dart';
 import 'purchase_order_create_screen.dart';
 import 'purchase_order_detail_screen.dart';
 import 'purchase_receipt_history_screen.dart';
@@ -42,19 +43,19 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
   Color _getStatusColor(String status) {
     switch (status) {
       case 'draft':
-        return Colors.grey;
+        return AppColors.textSecondary;
       case 'submitted':
-        return Colors.blue;
+        return AppColors.sky;
       case 'approved':
-        return Colors.amber;
+        return AppColors.amber;
       case 'partially_received':
-        return Colors.orange;
+        return AppColors.indigo;
       case 'received':
-        return Colors.green;
+        return AppColors.emerald;
       case 'cancelled':
-        return Colors.red;
+        return AppColors.rose;
       default:
-        return Colors.blueGrey;
+        return AppColors.textMuted;
     }
   }
 
@@ -80,17 +81,21 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: const Text(
           'Pengadaan & Pembelian (PO)',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
         ),
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.textPrimary,
         actions: [
           IconButton(
             key: const Key('open_suppliers_action'),
-            icon: const Icon(Icons.people_outline, color: Color(0xFF38BDF8)),
+            icon: const Icon(Icons.people_outline_rounded, color: AppColors.sky),
             tooltip: 'Kelola Supplier',
             onPressed: () {
               Navigator.of(context).push(
@@ -104,7 +109,7 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
           ),
           IconButton(
             key: const Key('open_receipts_history_action'),
-            icon: const Icon(Icons.receipt_long, color: Color(0xFF34D399)),
+            icon: const Icon(Icons.receipt_long_rounded, color: AppColors.emerald),
             tooltip: 'Riwayat Penerimaan (GRN)',
             onPressed: () {
               Navigator.of(context).push(
@@ -118,24 +123,25 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
           ),
           IconButton(
             key: const Key('smart_reorder_recommendations_action'),
-            icon: const Icon(Icons.tips_and_updates, color: Color(0xFFFBBF24)),
+            icon: const Icon(Icons.tips_and_updates_rounded, color: AppColors.amberBright),
             tooltip: 'Rekomendasi Smart Reorder',
             onPressed: _showSmartReorderDialog,
           ),
           IconButton(
             key: const Key('refresh_po_button'),
-            icon: const Icon(Icons.refresh, color: Colors.white),
+            icon: const Icon(Icons.refresh_rounded, color: AppColors.emerald),
             onPressed: _loadOrders,
           ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         key: const Key('create_purchase_order_fab'),
-        backgroundColor: const Color(0xFF0284C7),
-        icon: const Icon(Icons.add_shopping_cart, color: Colors.white),
+        backgroundColor: AppColors.emerald,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_shopping_cart_rounded),
         label: const Text(
           'Buat PO Baru',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         onPressed: () async {
           final created = await Navigator.of(context).push<bool>(
@@ -153,37 +159,42 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
       ),
       body: Column(
         children: [
-          // Filter Chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+          Container(
+            width: double.infinity,
+            color: AppColors.surface,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                _buildFilterChip('all', 'Semua Status'),
-                const SizedBox(width: 8),
-                _buildFilterChip('draft', 'Draft'),
-                const SizedBox(width: 8),
-                _buildFilterChip('submitted', 'Pengajuan'),
-                const SizedBox(width: 8),
-                _buildFilterChip('approved', 'Disetujui'),
-                const SizedBox(width: 8),
-                _buildFilterChip('partially_received', 'Sebagian Diterima'),
-                const SizedBox(width: 8),
-                _buildFilterChip('received', 'Lengkap'),
-                const SizedBox(width: 8),
-                _buildFilterChip('cancelled', 'Dibatalkan'),
-              ],
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _buildFilterChip('all', 'Semua Status'),
+                  const SizedBox(width: 8),
+                  _buildFilterChip('draft', 'Draft'),
+                  const SizedBox(width: 8),
+                  _buildFilterChip('submitted', 'Pengajuan'),
+                  const SizedBox(width: 8),
+                  _buildFilterChip('approved', 'Disetujui'),
+                  const SizedBox(width: 8),
+                  _buildFilterChip('partially_received', 'Sebagian Diterima'),
+                  const SizedBox(width: 8),
+                  _buildFilterChip('received', 'Lengkap'),
+                  const SizedBox(width: 8),
+                  _buildFilterChip('cancelled', 'Dibatalkan'),
+                ],
+              ),
             ),
           ),
+          const Divider(height: 1, color: AppColors.border),
 
-          // PO List
           Expanded(
             child: AnimatedBuilder(
               animation: widget.purchasingService,
               builder: (context, _) {
                 if (widget.purchasingService.isLoading &&
                     widget.purchasingService.purchaseOrders.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const Center(
+                    child: CircularProgressIndicator(color: AppColors.emerald),
+                  );
                 }
 
                 final orders = widget.purchasingService.purchaseOrders;
@@ -191,13 +202,17 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                   return const Center(
                     child: Text(
                       'Tidak ada Purchase Order yang ditemukan',
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 16),
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   );
                 }
 
                 return ListView.separated(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                   itemCount: orders.length,
                   separatorBuilder: (context, index) =>
                       const SizedBox(height: 12),
@@ -205,104 +220,98 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                     final po = orders[index];
                     final statusColor = _getStatusColor(po.status);
 
-                    return Card(
-                      color: const Color(0xFF1E293B),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: const BorderSide(color: Color(0xFF334155)),
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: AppColors.border),
+                        boxShadow: AppCardShadows.soft,
                       ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () async {
-                          await Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PurchaseOrderDetailScreen(
-                                purchaseOrderId: po.id,
-                                purchasingService: widget.purchasingService,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PurchaseOrderDetailScreen(
+                                  purchaseOrderId: po.id,
+                                  purchasingService: widget.purchasingService,
+                                ),
                               ),
-                            ),
-                          );
-                          _loadOrders();
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    po.referenceNumber,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: statusColor.withValues(alpha: 0.2),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: statusColor),
-                                    ),
-                                    child: Text(
-                                      _getStatusLabel(po.status),
-                                      style: TextStyle(
-                                        color: statusColor,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 11,
+                            );
+                            _loadOrders();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      po.referenceNumber,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 17,
                                       ),
                                     ),
+                                    AppStatusBadge(
+                                      label: _getStatusLabel(po.status),
+                                      color: statusColor,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Supplier: ${po.supplier?.name ?? po.supplierId}',
+                                  style: const TextStyle(
+                                    color: AppColors.sky,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (po.destinationLocationName != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Tujuan: ${po.destinationLocationName!}',
+                                    style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
                                 ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Supplier: ${po.supplier?.name ?? po.supplierId}',
-                                style: const TextStyle(
-                                  color: Color(0xFF38BDF8),
-                                  fontSize: 14,
-                                ),
-                              ),
-                              if (po.destinationLocationName != null) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Tujuan: ${po.destinationLocationName!}',
-                                  style: const TextStyle(
-                                    color: Color(0xFF94A3B8),
-                                    fontSize: 12,
-                                  ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Diterima: ${po.totalReceivedQuantity} / ${po.totalOrderedQuantity} unit',
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      po.formattedTotalCost,
+                                      style: const TextStyle(
+                                        color: AppColors.emerald,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15.5,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
-                              const SizedBox(height: 8),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    'Diterima: ${po.totalReceivedQuantity} / ${po.totalOrderedQuantity} unit',
-                                    style: const TextStyle(
-                                      color: Color(0xFFCBD5E1),
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  Text(
-                                    po.formattedTotalCost,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -322,11 +331,16 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      selectedColor: const Color(0xFF0284C7),
-      backgroundColor: const Color(0xFF1E293B),
+      selectedColor: AppColors.emerald,
+      backgroundColor: AppColors.surfaceElevated,
+      checkmarkColor: Colors.white,
       labelStyle: TextStyle(
-        color: isSelected ? Colors.white : const Color(0xFF94A3B8),
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        color: isSelected ? Colors.white : AppColors.textPrimary,
+        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+        fontSize: 13.5,
+      ),
+      side: BorderSide(
+        color: isSelected ? AppColors.emerald : AppColors.borderStrong,
       ),
       onSelected: (selected) {
         if (selected) {
@@ -341,9 +355,9 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E293B),
+      backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (modalCtx) {
         return FutureBuilder<List<SmartReorderRecommendationModel>>(
@@ -364,20 +378,26 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.tips_and_updates, color: Color(0xFFFBBF24)),
+                            Icon(
+                              Icons.tips_and_updates_rounded,
+                              color: AppColors.amberBright,
+                            ),
                             SizedBox(width: 8),
                             Text(
                               'Smart Reorder (PRD #13)',
                               style: TextStyle(
-                                color: Colors.white,
+                                color: AppColors.textPrimary,
                                 fontSize: 18,
-                                fontWeight: FontWeight.bold,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
                           ],
                         ),
                         IconButton(
-                          icon: const Icon(Icons.close, color: Colors.white70),
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: AppColors.textSecondary,
+                          ),
                           onPressed: () => Navigator.pop(modalCtx),
                         ),
                       ],
@@ -385,21 +405,23 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                     const SizedBox(height: 4),
                     const Text(
                       'Formula: (Rata-rata Harian × Lead Time 3 Hari) + Ambang Batas - Stok Tersedia',
-                      style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                     ),
-                    const Divider(color: Color(0xFF334155), height: 24),
+                    const Divider(color: AppColors.border, height: 24),
                     if (snapshot.connectionState == ConnectionState.waiting)
                       const Center(
                         child: Padding(
                           padding: EdgeInsets.all(32.0),
-                          child: CircularProgressIndicator(),
+                          child: CircularProgressIndicator(
+                            color: AppColors.emerald,
+                          ),
                         ),
                       )
                     else if (snapshot.hasError)
                       Center(
                         child: Text(
                           'Gagal memuat rekomendasi: ${snapshot.error}',
-                          style: const TextStyle(color: Colors.red),
+                          style: const TextStyle(color: AppColors.rose),
                         ),
                       )
                     else if (!snapshot.hasData || snapshot.data!.isEmpty)
@@ -408,16 +430,27 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                           padding: EdgeInsets.symmetric(vertical: 32.0),
                           child: Column(
                             children: [
-                              Icon(Icons.check_circle_outline, color: Color(0xFF34D399), size: 48),
+                              Icon(
+                                Icons.check_circle_outline_rounded,
+                                color: AppColors.emerald,
+                                size: 48,
+                              ),
                               SizedBox(height: 12),
                               Text(
                                 'Semua stok dalam ambang batas aman',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                ),
                               ),
                               SizedBox(height: 4),
                               Text(
                                 'Tidak ada item yang membutuhkan pemesanan ulang saat ini.',
-                                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 13.5,
+                                ),
                               ),
                             ],
                           ),
@@ -427,7 +460,8 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                       Expanded(
                         child: ListView.separated(
                           itemCount: snapshot.data!.length,
-                          separatorBuilder: (_, _) => const Divider(color: Color(0xFF334155)),
+                          separatorBuilder: (_, _) =>
+                              const Divider(color: AppColors.border),
                           itemBuilder: (itemCtx, idx) {
                             final item = snapshot.data![idx];
                             return ListTile(
@@ -435,8 +469,9 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                               title: Text(
                                 item.name,
                                 style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15.5,
                                 ),
                               ),
                               subtitle: Column(
@@ -444,17 +479,27 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                                 children: [
                                   Text(
                                     'SKU: ${item.sku} • Lokasi: ${item.locationName}',
-                                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                    style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     'Tersedia: ${item.currentAvailable} ${item.baseUnit} | Aman: ${item.safetyStock}',
-                                    style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 12),
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                   if (item.supplierName != null)
                                     Text(
                                       'Supplier: ${item.supplierName}',
-                                      style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12),
+                                      style: const TextStyle(
+                                        color: AppColors.sky,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
                                 ],
                               ),
@@ -465,15 +510,20 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
                                   Text(
                                     'Order: ${item.recommendedOrderQuantity} ${item.baseUnit}',
                                     style: const TextStyle(
-                                      color: Color(0xFFFBBF24),
-                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.amber,
+                                      fontWeight: FontWeight.w800,
                                       fontSize: 14,
                                     ),
                                   ),
                                   if (item.estimatedTotalCostMinor > 0)
                                     Text(
-                                      'Rp ${item.estimatedTotalCostMinor ~/ 100}',
-                                      style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                      AppFormatters.rupiah(
+                                        item.estimatedTotalCostMinor ~/ 100,
+                                      ),
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 12.5,
+                                      ),
                                     ),
                                 ],
                               ),
