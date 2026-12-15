@@ -962,8 +962,9 @@ pub async fn finalize_sale(
     .flatten();
 
     if let Some(loc_id) = loc_id_opt {
+        // Deterministic ordering prevents AB-BA deadlocks across multi-item checkouts
         let s_items = sqlx::query(
-            "SELECT id, product_variant_id, quantity FROM sale_items WHERE tenant_id = $1 AND sale_id = $2",
+            "SELECT id, product_variant_id, quantity FROM sale_items WHERE tenant_id = $1 AND sale_id = $2 ORDER BY product_variant_id ASC, id ASC",
         )
         .bind(ctx.tenant_id)
         .bind(sale_id)
@@ -984,7 +985,7 @@ pub async fn finalize_sale(
             .fetch_optional(&mut *tx)
             .await?
             {
-                if let Ok((mov_id, _, _)) = apply_inventory_delta(
+                let (mov_id, _, _) = apply_inventory_delta(
                     &mut tx,
                     ctx.tenant_id,
                     inv_item_id,
@@ -997,7 +998,7 @@ pub async fn finalize_sale(
                     Some(&ref_num),
                     Some(auth.user_id),
                 )
-                .await
+                .await?;
                 {
                     let unit_cost: i64 = sqlx::query_scalar(
                         "SELECT average_cost_minor FROM inventory_cost_states WHERE tenant_id = $1 AND inventory_item_id = $2 AND location_id = $3 LIMIT 1",
@@ -1034,6 +1035,12 @@ pub async fn finalize_sale(
             }
         }
     }
+
+    // Serialize daily queue sequence per outlet inside the transaction
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('pos_queue:' || $1::text))")
+        .bind(outlet_id)
+        .execute(&mut *tx)
+        .await?;
 
     let daily_seq: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) + 1 FROM sales WHERE tenant_id = $1 AND outlet_id = $2 AND status = 'finalized' AND finalized_at::date = CURRENT_DATE",

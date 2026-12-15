@@ -70,10 +70,29 @@ return new class extends Migration
                 $table->index(['status', 'created_at'], 'idx_sub_upgrade_tx_status');
             });
         }
+
+        if (!Schema::hasTable('email_outbox')) {
+            Schema::create('email_outbox', function (Blueprint $table) {
+                $table->uuid('id')->primary();
+                $table->foreignUuid('tenant_id')->nullable()->constrained('tenants')->cascadeOnDelete();
+                $table->string('recipient_email', 255);
+                $table->string('subject', 255);
+                $table->text('body_text');
+                $table->string('template_key', 80)->default('general');
+                $table->string('status', 32)->default('queued');
+                $table->string('provider', 60)->default('log');
+                $table->text('last_error')->nullable();
+                $table->timestampTz('sent_at')->nullable();
+                $table->timestampTz('created_at')->useCurrent();
+
+                $table->index(['status', 'created_at'], 'idx_email_outbox_status_created');
+            });
+        }
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('email_outbox');
         Schema::dropIfExists('subscription_upgrade_transactions');
         Schema::dropIfExists('platform_settings');
         Schema::dropIfExists('background_jobs');

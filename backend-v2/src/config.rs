@@ -8,6 +8,9 @@ pub struct AppConfig {
     pub db_max_connections: u32,
     pub cors_allowed_origins: Vec<String>,
     pub qris_service_url: String,
+    pub email_webhook_url: Option<String>,
+    pub email_api_key: Option<String>,
+    pub email_from: String,
 }
 
 impl AppConfig {
@@ -41,6 +44,20 @@ impl AppConfig {
             .trim_end_matches('/')
             .to_string();
 
+        let email_webhook_url = env::var("EMAIL_WEBHOOK_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let email_api_key = env::var("EMAIL_API_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let email_from = env::var("EMAIL_FROM")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "SeWaroeng <noreply@sewaroeng.id>".to_string());
+
         Ok(Self {
             host,
             port,
@@ -48,6 +65,9 @@ impl AppConfig {
             db_max_connections,
             cors_allowed_origins,
             qris_service_url,
+            email_webhook_url,
+            email_api_key,
+            email_from,
         })
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     db::{begin_platform_tx, begin_tenant_tx, write_audit_log},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
-    queue::enqueue_job_pool,
+    queue::{enqueue_job_pool, enqueue_job_tx},
     response::ApiResponse,
     AppState,
 };
@@ -1821,7 +1821,7 @@ pub async fn verify_platform_subscription_upgrade(
     let mut tx = begin_platform_tx(&state.pool).await?;
     let existing = sqlx::query(
         r#"
-        SELECT u.id, u.tenant_id, u.target_plan_id, u.reference_code, u.total_amount_minor,
+        SELECT u.id, u.tenant_id, u.target_plan_id, u.reference_code, u.total_amount_minor, u.status AS current_status,
                p.name AS plan_name, p.billing_interval
         FROM subscription_upgrade_transactions u
         INNER JOIN subscription_plans p ON p.id = u.target_plan_id
@@ -1833,6 +1833,14 @@ pub async fn verify_platform_subscription_upgrade(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("Transaksi upgrade tidak ditemukan.", "UPGRADE_NOT_FOUND"))?;
+
+    let current_status: String = existing.try_get("current_status")?;
+    if current_status == "verified_paid" {
+        return Err(AppError::conflict(
+            "Transaksi upgrade QRIS ini sudah pernah diverifikasi.",
+            "UPGRADE_ALREADY_VERIFIED",
+        ));
+    }
 
     let tenant_id: Uuid = existing.try_get("tenant_id")?;
     let plan_id: Uuid = existing.try_get("target_plan_id")?;
@@ -1940,6 +1948,20 @@ pub async fn verify_platform_subscription_upgrade(
         .await?;
     }
 
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "money",
+        "money.upgrade_verified",
+        Some(tenant_id),
+        json!({
+            "upgrade_id": id,
+            "reference_code": ref_code,
+            "plan_name": plan_name,
+            "status": new_status,
+        }),
+    )
+    .await;
+
     tx.commit().await?;
 
     let updated = sqlx::query(
@@ -1978,7 +2000,8 @@ pub async fn list_platform_queues(
                COUNT(*) FILTER (WHERE status = 'pending')::BIGINT AS pending,
                COUNT(*) FILTER (WHERE status = 'processing')::BIGINT AS processing,
                COUNT(*) FILTER (WHERE status = 'completed')::BIGINT AS completed,
-               COUNT(*) FILTER (WHERE status = 'failed')::BIGINT AS failed
+               COUNT(*) FILTER (WHERE status = 'failed')::BIGINT AS failed,
+               COUNT(*) FILTER (WHERE status = 'dead')::BIGINT AS dead
         FROM background_jobs
         GROUP BY queue
         ORDER BY queue ASC
@@ -1989,7 +2012,7 @@ pub async fn list_platform_queues(
 
     let recent_rows = sqlx::query(
         r#"
-        SELECT id, queue, job_type, tenant_id, status, attempts, last_error, created_at, completed_at
+        SELECT id, queue, job_type, tenant_id, status, attempts, max_attempts, last_error, created_at, completed_at
         FROM background_jobs
         ORDER BY created_at DESC
         LIMIT 25
@@ -1998,15 +2021,28 @@ pub async fn list_platform_queues(
     .fetch_all(&state.pool)
     .await?;
 
+    let email_row = sqlx::query(
+        r#"
+        SELECT COUNT(*) FILTER (WHERE status = 'queued')::BIGINT AS queued,
+               COUNT(*) FILTER (WHERE status = 'sent')::BIGINT AS sent,
+               COUNT(*) FILTER (WHERE status = 'logged')::BIGINT AS logged,
+               COUNT(*) FILTER (WHERE status = 'failed')::BIGINT AS failed
+        FROM email_outbox
+        "#,
+    )
+    .fetch_one(&state.pool)
+    .await?;
+
     let queues: Vec<Value> = stats_rows
         .into_iter()
         .map(|r| {
             json!({
-                "queue": r.try_get::<String, _>("queue").unwrap_or_default(),
+                "queue_name": r.try_get::<String, _>("queue").unwrap_or_default(),
                 "pending": r.try_get::<i64, _>("pending").unwrap_or(0),
                 "processing": r.try_get::<i64, _>("processing").unwrap_or(0),
                 "completed": r.try_get::<i64, _>("completed").unwrap_or(0),
                 "failed": r.try_get::<i64, _>("failed").unwrap_or(0),
+                "dead": r.try_get::<i64, _>("dead").unwrap_or(0),
             })
         })
         .collect();
@@ -2018,11 +2054,12 @@ pub async fn list_platform_queues(
             let completed: Option<DateTime<Utc>> = r.try_get("completed_at").ok().flatten();
             json!({
                 "id": r.try_get::<Uuid, _>("id").ok(),
-                "queue": r.try_get::<String, _>("queue").ok(),
+                "queue_name": r.try_get::<String, _>("queue").ok(),
                 "job_type": r.try_get::<String, _>("job_type").ok(),
                 "tenant_id": r.try_get::<Option<Uuid>, _>("tenant_id").ok().flatten(),
                 "status": r.try_get::<String, _>("status").ok(),
                 "attempts": r.try_get::<i32, _>("attempts").unwrap_or(0),
+                "max_attempts": r.try_get::<i32, _>("max_attempts").unwrap_or(3),
                 "last_error": r.try_get::<Option<String>, _>("last_error").ok().flatten(),
                 "created_at": created.map(|d| d.to_rfc3339()),
                 "completed_at": completed.map(|d| d.to_rfc3339()),
@@ -2034,6 +2071,12 @@ pub async fn list_platform_queues(
         json!({
             "queues": queues,
             "recent_jobs": recent,
+            "email_outbox": {
+                "queued": email_row.try_get::<i64, _>("queued").unwrap_or(0),
+                "sent": email_row.try_get::<i64, _>("sent").unwrap_or(0),
+                "logged": email_row.try_get::<i64, _>("logged").unwrap_or(0),
+                "failed": email_row.try_get::<i64, _>("failed").unwrap_or(0),
+            },
         }),
         None,
     ))

@@ -33,7 +33,7 @@ async fn main() {
         "Starting SeWaroeng Rust backend-v2 (100% Pure Rust)"
     );
 
-    queue::spawn_queue_worker(pool.clone());
+    queue::spawn_queue_worker(pool.clone(), config.clone());
 
     let state = AppState::new(pool, config);
     let app = build_router(state);

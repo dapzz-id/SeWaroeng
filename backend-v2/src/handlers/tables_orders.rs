@@ -851,6 +851,15 @@ pub async fn list_bookings(
     Ok(ApiResponse::ok(list, None))
 }
 
+pub fn time_ranges_overlap(
+    a_start: DateTime<Utc>,
+    a_end: DateTime<Utc>,
+    b_start: DateTime<Utc>,
+    b_end: DateTime<Utc>,
+) -> bool {
+    a_start < b_end && a_end > b_start
+}
+
 pub async fn create_booking(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -873,8 +882,51 @@ pub async fn create_booking(
     let ends_at = payload
         .ends_at
         .unwrap_or_else(|| payload.starts_at + chrono::Duration::hours(2));
+    if ends_at <= payload.starts_at {
+        return Err(AppError::validation_field(
+            "ends_at",
+            "Waktu selesai reservasi harus lebih lambat dari waktu mulai.",
+        ));
+    }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+
+    // Serialize concurrent bookings on the same table row to eliminate double-booking races
+    if let Some(table_id) = payload.table_id {
+        let _locked_table = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM tables WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(ctx.tenant_id)
+        .bind(table_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::not_found("Meja tidak ditemukan.", "TABLE_NOT_FOUND"))?;
+
+        let has_overlap: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM bookings
+                WHERE tenant_id = $1 AND table_id = $2
+                  AND status IN ('pending', 'confirmed', 'seated')
+                  AND starts_at < $4 AND ends_at > $3
+            )
+            "#,
+        )
+        .bind(ctx.tenant_id)
+        .bind(table_id)
+        .bind(payload.starts_at)
+        .bind(ends_at)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if has_overlap {
+            return Err(AppError::conflict(
+                "Meja sudah dipesan pada rentang waktu tersebut. Pilih meja atau jam lain.",
+                "TABLE_ALREADY_BOOKED",
+            ));
+        }
+    }
+
     sqlx::query(
         r#"
         INSERT INTO bookings (
@@ -911,6 +963,7 @@ pub async fn create_booking(
             "outlet_id": payload.outlet_id,
             "table_id": payload.table_id,
             "customer_name": customer_name,
+            "customer_contact": payload.customer_contact,
             "party_size": party_size,
         }),
     )
@@ -2003,5 +2056,24 @@ pub async fn public_order_html_page(
             Html("<!doctype html><html><body style='font-family:sans-serif;padding:40px'><h2>QR Meja Tidak Valid</h2><p>Link meja tidak ditemukan atau sudah dinonaktifkan.</p></body></html>".to_string()),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn time_ranges_overlap_detects_concurrent_table_bookings() {
+        let t1 = Utc.with_ymd_and_hms(2026, 12, 16, 12, 0, 0).unwrap();
+        let t2 = Utc.with_ymd_and_hms(2026, 12, 16, 14, 0, 0).unwrap();
+        let t3 = Utc.with_ymd_and_hms(2026, 12, 16, 13, 0, 0).unwrap();
+        let t4 = Utc.with_ymd_and_hms(2026, 12, 16, 15, 0, 0).unwrap();
+        let t5 = Utc.with_ymd_and_hms(2026, 12, 16, 16, 0, 0).unwrap();
+
+        assert!(time_ranges_overlap(t1, t2, t3, t4));
+        assert!(!time_ranges_overlap(t1, t2, t2, t4));
+        assert!(!time_ranges_overlap(t1, t2, t4, t5));
     }
 }

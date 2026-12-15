@@ -1012,6 +1012,9 @@ mod tests {
             db_max_connections: 2,
             cors_allowed_origins: vec!["https://sewaroeng.neuracakrawira.asia".to_string()],
             qris_service_url: "http://127.0.0.1:8091".to_string(),
+            email_webhook_url: None,
+            email_api_key: None,
+            email_from: "SeWaroeng <noreply@sewaroeng.id>".to_string(),
         };
         let state = AppState::new(pool, config);
         let _router = build_router(state);

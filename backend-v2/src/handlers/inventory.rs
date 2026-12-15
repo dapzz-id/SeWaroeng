@@ -2,6 +2,7 @@ use crate::{
     db::{begin_tenant_tx, write_audit_log},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
+    queue::enqueue_job_tx,
     response::ApiResponse,
     AppState,
 };
@@ -105,7 +106,25 @@ pub struct TransferItemInput {
     pub quantity: Decimal,
 }
 
-/// Applies an immutable inventory movement + updates `inventory_item_locations`.
+pub fn validate_available_stock_delta(
+    on_hand: Decimal,
+    reserved: Decimal,
+    delta: Decimal,
+    allow_negative: bool,
+) -> Result<Decimal, AppError> {
+    let available = on_hand - reserved;
+    let after_on_hand = on_hand + delta;
+    if delta < Decimal::ZERO && !allow_negative && (available + delta) < Decimal::ZERO {
+        return Err(AppError::conflict(
+            format!("Stok tidak mencukupi. Tersedia: {available}, Diminta: {}", -delta),
+            "INSUFFICIENT_STOCK",
+        ));
+    }
+    Ok(after_on_hand)
+}
+
+/// Applies an immutable inventory movement + updates `inventory_item_locations`
+/// using row-level `FOR UPDATE` locks to prevent concurrent overselling.
 pub async fn apply_inventory_delta(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
@@ -119,8 +138,9 @@ pub async fn apply_inventory_delta(
     note: Option<&str>,
     user_id: Option<Uuid>,
 ) -> Result<(Uuid, Decimal, Decimal), AppError> {
+    // Lock parent item first so first-time location creation cannot race across transactions
     let item_row = sqlx::query(
-        "SELECT base_unit, allow_negative_stock FROM inventory_items WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+        "SELECT base_unit, allow_negative_stock FROM inventory_items WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(tenant_id)
     .bind(item_id)
@@ -133,7 +153,7 @@ pub async fn apply_inventory_delta(
 
     let existing = sqlx::query(
         r#"
-        SELECT id, on_hand, reserved
+        SELECT id, on_hand, reserved, reorder_level
         FROM inventory_item_locations
         WHERE tenant_id = $1 AND inventory_item_id = $2 AND location_id = $3
         FOR UPDATE
@@ -149,14 +169,16 @@ pub async fn apply_inventory_delta(
         .as_ref()
         .and_then(|r| r.try_get::<Decimal, _>("on_hand").ok())
         .unwrap_or(Decimal::ZERO);
-    let after_on_hand = before_on_hand + delta;
-
-    if after_on_hand < Decimal::ZERO && !allow_neg {
-        return Err(AppError::bad_request(
-            format!("Insufficient stock. Current: {before_on_hand}, Delta: {delta}"),
-            "INSUFFICIENT_STOCK",
-        ));
-    }
+    let before_reserved = existing
+        .as_ref()
+        .and_then(|r| r.try_get::<Decimal, _>("reserved").ok())
+        .unwrap_or(Decimal::ZERO);
+    let reorder_level = existing
+        .as_ref()
+        .and_then(|r| r.try_get::<Decimal, _>("reorder_level").ok())
+        .unwrap_or(Decimal::ZERO);
+    let after_on_hand =
+        validate_available_stock_delta(before_on_hand, before_reserved, delta, allow_neg)?;
 
     if let Some(ref row) = existing {
         let bal_id: Uuid = row.try_get("id")?;
@@ -217,6 +239,25 @@ pub async fn apply_inventory_delta(
     .bind(user_id)
     .execute(&mut **tx)
     .await?;
+
+    if delta < Decimal::ZERO
+        && ((reorder_level > Decimal::ZERO && (after_on_hand - before_reserved) <= reorder_level)
+            || (!allow_neg && (after_on_hand - before_reserved) <= Decimal::ZERO))
+    {
+        let _ = enqueue_job_tx(
+            tx,
+            "stock",
+            "stock.post_deduction",
+            Some(tenant_id),
+            json!({
+                "inventory_item_id": item_id,
+                "location_id": location_id,
+                "movement_id": mov_id,
+                "after_on_hand": after_on_hand.to_string(),
+            }),
+        )
+        .await;
+    }
 
     Ok((mov_id, before_on_hand, after_on_hand))
 }
@@ -1585,4 +1626,41 @@ pub async fn receive_transfer(
         json!({ "id": transfer_id, "status": "received" }),
         Some("Stock transfer received."),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_available_stock_delta_prevents_overselling_last_unit() {
+        // Remaining = 1, Requesting -1 -> allowed, leaves 0
+        let ok = validate_available_stock_delta(
+            Decimal::from(1),
+            Decimal::ZERO,
+            Decimal::from(-1),
+            false,
+        );
+        assert_eq!(ok.expect("1 unit left"), Decimal::ZERO);
+
+        // Concurrent 2nd request sees on_hand=0 after FOR UPDATE -> 409 conflict
+        let err = validate_available_stock_delta(
+            Decimal::ZERO,
+            Decimal::ZERO,
+            Decimal::from(-1),
+            false,
+        )
+        .expect_err("must reject 2nd buyer when stock is 0");
+        assert!(matches!(err, AppError::Conflict { code: "INSUFFICIENT_STOCK", .. }));
+
+        // Reserved qty reduces sellable availability (on_hand 2, reserved 2 -> cannot take 1)
+        let reserved_err = validate_available_stock_delta(
+            Decimal::from(2),
+            Decimal::from(2),
+            Decimal::from(-1),
+            false,
+        )
+        .expect_err("must respect reserved qty");
+        assert!(matches!(reserved_err, AppError::Conflict { code: "INSUFFICIENT_STOCK", .. }));
+    }
 }

@@ -161,6 +161,22 @@ pub async fn ensure_v2_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         "#,
         "CREATE INDEX IF NOT EXISTS idx_sub_upgrade_tx_tenant ON subscription_upgrade_transactions(tenant_id, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_sub_upgrade_tx_status ON subscription_upgrade_transactions(status, created_at DESC)",
+        r#"
+        CREATE TABLE IF NOT EXISTS email_outbox (
+            id UUID PRIMARY KEY,
+            tenant_id UUID NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            recipient_email VARCHAR(255) NOT NULL,
+            subject VARCHAR(255) NOT NULL,
+            body_text TEXT NOT NULL,
+            template_key VARCHAR(80) NOT NULL DEFAULT 'general',
+            status VARCHAR(32) NOT NULL DEFAULT 'queued',
+            provider VARCHAR(60) NOT NULL DEFAULT 'log',
+            last_error TEXT NULL,
+            sent_at TIMESTAMPTZ NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS idx_email_outbox_status_created ON email_outbox(status, created_at DESC)",
         "DROP POLICY IF EXISTS outlets_tenant_isolation_policy ON outlets",
         r#"
         CREATE POLICY outlets_tenant_isolation_policy ON outlets

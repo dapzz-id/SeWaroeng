@@ -2,6 +2,7 @@ use crate::{
     db::{begin_platform_tx, begin_tenant_tx},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
+    queue::enqueue_job_tx,
     response::ApiResponse,
     AppState,
 };
@@ -108,6 +109,44 @@ pub async fn list_payments(
     Ok(ApiResponse::ok(list, None))
 }
 
+pub fn validate_payment_cap(
+    sale_total: i64,
+    committed_minor: i64,
+    requested_minor: i64,
+) -> Result<(), AppError> {
+    if requested_minor <= 0 {
+        return Err(AppError::validation_field("amount_minor", "Amount must be > 0."));
+    }
+    if committed_minor.saturating_add(requested_minor) > sale_total {
+        return Err(AppError::conflict(
+            format!(
+                "Total pembayaran melebihi tagihan transaksi (Terbayar/Proses: Rp{committed_minor}, Tagihan: Rp{sale_total})."
+            ),
+            "OVERPAYMENT_CONFLICT",
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_refund_cap(
+    payment_amount: i64,
+    already_refunded: i64,
+    requested_refund: i64,
+) -> Result<(), AppError> {
+    if requested_refund <= 0 {
+        return Err(AppError::validation_field("amount_minor", "Refund amount must be > 0."));
+    }
+    if already_refunded.saturating_add(requested_refund) > payment_amount {
+        return Err(AppError::conflict(
+            format!(
+                "Nominal refund melebihi sisa dana pembayaran (Sudah refund: Rp{already_refunded}, Awal: Rp{payment_amount})."
+            ),
+            "REFUND_EXCEEDS_PAYMENT",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn create_payment(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -132,6 +171,36 @@ pub async fn create_payment(
     );
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+
+    // Lock sale row so concurrent split/duplicate payment attempts serialize cleanly
+    let sale_row = sqlx::query(
+        "SELECT total_minor, status FROM sales WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(payload.sale_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Sale not found.", "SALE_NOT_FOUND"))?;
+
+    let sale_total: i64 = sale_row.try_get("total_minor")?;
+    let sale_status: String = sale_row.try_get("status")?;
+    if sale_status != "finalized" {
+        return Err(AppError::conflict(
+            "Pembayaran hanya bisa dibuat untuk transaksi yang sudah difinalisasi.",
+            "SALE_NOT_FINALIZED",
+        ));
+    }
+
+    let committed_minor: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_minor), 0)::BIGINT FROM payments WHERE tenant_id = $1 AND sale_id = $2 AND status IN ('pending', 'processing', 'succeeded')",
+    )
+    .bind(ctx.tenant_id)
+    .bind(payload.sale_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    validate_payment_cap(sale_total, committed_minor, payload.amount_minor)?;
+
     sqlx::query(
         r#"
         INSERT INTO payments (
@@ -221,7 +290,7 @@ pub async fn process_payment(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let r = sqlx::query(
-        "SELECT sale_id, amount_minor, method, provider FROM payments WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT sale_id, amount_minor, method, provider, status, reference_number FROM payments WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(ctx.tenant_id)
     .bind(payment_id)
@@ -229,12 +298,32 @@ pub async fn process_payment(
     .await?
     .ok_or_else(|| AppError::not_found("Payment not found.", "PAYMENT_NOT_FOUND"))?;
 
+    let current_status: String = r.try_get("status")?;
+    if current_status == "succeeded" {
+        tx.commit().await?;
+        return show_payment(State(state), headers, auth, Path(payment_id)).await;
+    }
+    if current_status == "cancelled" || current_status == "refunded" {
+        return Err(AppError::conflict(
+            "Pembayaran sudah dibatalkan atau di-refund.",
+            "PAYMENT_INVALID_STATE",
+        ));
+    }
+
     let sale_id: Uuid = r.try_get("sale_id")?;
     let amount: i64 = r.try_get("amount_minor")?;
     let method: String = r.try_get("method")?;
+    let pay_ref: String = r.try_get("reference_number")?;
     let provider = r
         .try_get::<Option<String>, _>("provider")?
         .unwrap_or_else(|| "manual".to_string());
+
+    // Lock parent sale to prevent concurrent double-settlement
+    let _sale_lock = sqlx::query("SELECT id FROM sales WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
+        .bind(ctx.tenant_id)
+        .bind(sale_id)
+        .fetch_optional(&mut *tx)
+        .await?;
 
     sqlx::query("UPDATE payments SET status = 'succeeded', succeeded_at = NOW(), updated_at = NOW() WHERE id = $1")
         .bind(payment_id)
@@ -306,6 +395,22 @@ pub async fn process_payment(
         }
     }
 
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "money",
+        "money.payment_settled",
+        Some(ctx.tenant_id),
+        json!({
+            "payment_id": payment_id,
+            "payment_reference": pay_ref,
+            "sale_id": sale_id,
+            "amount_minor": amount,
+            "method": method,
+            "provider": provider,
+        }),
+    )
+    .await;
+
     tx.commit().await?;
     show_payment(State(state), headers, auth, Path(payment_id)).await
 }
@@ -355,7 +460,7 @@ pub async fn refund_payment(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let p = sqlx::query(
-        "SELECT amount_minor, sale_id, method FROM payments WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT amount_minor, sale_id, method, status, reference_number FROM payments WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(ctx.tenant_id)
     .bind(payment_id)
@@ -364,6 +469,25 @@ pub async fn refund_payment(
     .ok_or_else(|| AppError::not_found("Payment not found.", "PAYMENT_NOT_FOUND"))?;
 
     let orig_amt: i64 = p.try_get("amount_minor")?;
+    let pay_status: String = p.try_get("status")?;
+    let pay_ref: String = p.try_get("reference_number")?;
+    if pay_status != "succeeded" && pay_status != "partially_refunded" {
+        return Err(AppError::conflict(
+            "Hanya pembayaran lunas yang dapat di-refund.",
+            "PAYMENT_NOT_REFUNDABLE",
+        ));
+    }
+
+    let already_refunded: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount_minor), 0)::BIGINT FROM payment_refunds WHERE tenant_id = $1 AND payment_id = $2 AND status = 'completed'",
+    )
+    .bind(ctx.tenant_id)
+    .bind(payment_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    validate_refund_cap(orig_amt, already_refunded, payload.amount_minor)?;
+
     let refund_id = Uuid::now_v7();
     let ref_num = format!(
         "RFD-{}-{}",
@@ -389,7 +513,7 @@ pub async fn refund_payment(
     .execute(&mut *tx)
     .await?;
 
-    let new_status = if payload.amount_minor >= orig_amt {
+    let new_status = if already_refunded + payload.amount_minor >= orig_amt {
         "refunded"
     } else {
         "partially_refunded"
@@ -399,6 +523,22 @@ pub async fn refund_payment(
         .bind(payment_id)
         .execute(&mut *tx)
         .await?;
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "money",
+        "money.refund_processed",
+        Some(ctx.tenant_id),
+        json!({
+            "refund_id": refund_id,
+            "refund_reference": ref_num,
+            "payment_id": payment_id,
+            "payment_reference": pay_ref,
+            "amount_minor": payload.amount_minor,
+            "reason": payload.reason.trim(),
+        }),
+    )
+    .await;
 
     tx.commit().await?;
     Ok(ApiResponse::ok(
@@ -871,4 +1011,25 @@ pub async fn resolve_discrepancy(
     tx.commit().await?;
 
     show_reconciliation(State(state), headers, auth, Path(id)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_payment_cap_blocks_concurrent_overpayment() {
+        assert!(validate_payment_cap(50_000, 30_000, 20_000).is_ok());
+        let err = validate_payment_cap(50_000, 50_000, 10_000)
+            .expect_err("must reject duplicate/overpayment");
+        assert!(matches!(err, AppError::Conflict { code: "OVERPAYMENT_CONFLICT", .. }));
+    }
+
+    #[test]
+    fn validate_refund_cap_blocks_over_refund() {
+        assert!(validate_refund_cap(50_000, 20_000, 30_000).is_ok());
+        let err = validate_refund_cap(50_000, 40_000, 20_000)
+            .expect_err("must reject refund exceeding payment amount");
+        assert!(matches!(err, AppError::Conflict { code: "REFUND_EXCEEDS_PAYMENT", .. }));
+    }
 }
