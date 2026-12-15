@@ -31,6 +31,7 @@ import '../../core/theme/app_visuals.dart';
 import '../../core/whatsapp/whatsapp_service.dart';
 import '../ai/ai_copilot_screen.dart';
 import '../catalog/catalog_screen.dart';
+import '../common/app_workspace_shell.dart';
 import '../customer/customer_list_screen.dart';
 import '../employee/employee_management_screen.dart';
 import '../finance/finance_overview_screen.dart';
@@ -567,12 +568,12 @@ class _DashboardPlaceholderScreenState
             );
           },
         ),
-      if (canTables && featureOn('tables'))
+      if (canTables && featureOn('bookings'))
         _QuickJumpModule(
           key: const Key('dashboard_bookings_button'),
           icon: Icons.event_seat_outlined,
-          title: 'Pesan Meja',
-          subtitle: 'Jadwal kedatangan tamu yang memesan tempat',
+          title: 'Reservasi Meja',
+          subtitle: 'Denah meja & jadwal kedatangan tamu yang memesan tempat',
           onTap: () {
             AppRouter.pushOrFallback(
               context,
@@ -612,10 +613,10 @@ class _DashboardPlaceholderScreenState
           onTap: () {
             final inv = widget.inventoryService ??
                 InventoryService(apiClient: widget.tenantService.apiClient);
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => StockOpnameScreen(inventoryService: inv),
-              ),
+            AppRouter.pushOrFallback(
+              context,
+              AppRoutes.stockOpname,
+              fallbackBuilder: () => StockOpnameScreen(inventoryService: inv),
             );
           },
         ),
@@ -889,6 +890,21 @@ class _DashboardPlaceholderScreenState
                 ),
               ),
             );
+
+            final insideShell = AppWorkspaceShellScope.maybeOf(context) != null;
+            if (insideShell) {
+              return Scaffold(
+                backgroundColor: AppColors.canvas,
+                bottomNavigationBar: showMobileBottomBar
+                    ? _buildMobileBottomBar(
+                        activeOutlet: activeOutlet,
+                        canPos: canPos,
+                        canOrders: canOrders,
+                      )
+                    : null,
+                body: mainContent,
+              );
+            }
 
             return Scaffold(
               key: _scaffoldKey,
@@ -2709,41 +2725,58 @@ class _DashboardPlaceholderScreenState
     required bool isSuperadmin,
     required bool isDrawer,
   }) {
+    bool featureOn(String key) => activeTenant?.isFeatureEnabled(key) ?? true;
     final canPos = hasAnyPerm(['pos.sell', 'pos.view', 'pos.create']);
-    final canOrders = hasAnyPerm(['order.view', 'order.manage']);
+    final canOrders =
+        hasAnyPerm(['order.view', 'order.manage']) && featureOn('orders_kds');
     final canTables = hasAnyPerm([
       'table.view',
       'table.manage',
       'booking.view',
       'booking.manage',
     ]);
-    final canShifts = hasAnyPerm(['shift.view', 'shift.open', 'shift.close']);
+    final canTablesNav = canTables && featureOn('tables');
+    final canBookingsNav = canTables && featureOn('bookings');
+    final canShifts =
+        hasAnyPerm(['shift.view', 'shift.open', 'shift.close']) &&
+        featureOn('shifts');
     final canCatalog =
         hasAnyPerm(['catalog.view', 'catalog.create', 'catalog.update']);
     final canRecipes =
-        hasAnyPerm(['recipe.view', 'recipe.cost.view', 'recipe.create']);
+        hasAnyPerm(['recipe.view', 'recipe.cost.view', 'recipe.create']) &&
+        featureOn('recipes');
     final canInventory = hasAnyPerm(['inventory.view', 'inventory.adjust']);
-    final canPurchasing = hasAnyPerm(['purchasing.view', 'purchasing.create']);
-    final canCustomers = hasAnyPerm(['customer.view', 'customer.create']);
+    final canPurchasing =
+        hasAnyPerm(['purchasing.view', 'purchasing.create']) &&
+        featureOn('purchasing');
+    final canCustomers =
+        hasAnyPerm(['customer.view', 'customer.create']) &&
+        featureOn('customers_loyalty');
     final canLoyalty =
-        hasAnyPerm(['loyalty.view', 'loyalty.manage', 'loyalty.redeem']);
+        hasAnyPerm(['loyalty.view', 'loyalty.manage', 'loyalty.redeem']) &&
+        featureOn('customers_loyalty');
     final canFinance = hasAnyPerm([
       'finance.view',
       'finance.report.view',
       'finance.expense.view',
-    ]);
-    final canReconcile = hasAnyPerm(['payment.reconcile']);
+    ]) && featureOn('finance');
+    final canReconcile =
+        hasAnyPerm(['payment.reconcile']) && featureOn('finance');
     final canAi = hasAnyPerm([
       'dashboard.view',
       'report.view',
       'finance.report.view',
-    ]);
-    final canEmployees = hasAnyPerm(['employee.view', 'employee.manage']);
+    ]) && featureOn('ai_copilot');
+    final canEmployees =
+        hasAnyPerm(['employee.view', 'employee.manage']) &&
+        featureOn('employees');
     final canOutlets =
-        hasAnyPerm(['outlet.view', 'outlet.create', 'outlet.update']);
+        hasAnyPerm(['outlet.view', 'outlet.create', 'outlet.update']) &&
+        featureOn('outlets');
     final canBusinessProfile =
-        hasAnyPerm(['tenant.update', 'business.update']);
-    final canWhatsappSettings = hasAnyPerm(['whatsapp.manage']);
+        hasAnyPerm(['tenant.update', 'business.update']) || role == 'owner';
+    final canWhatsappSettings =
+        hasAnyPerm(['whatsapp.manage']) && featureOn('whatsapp');
     final canSubscription =
         hasAnyPerm(['subscription.view']) || role == 'owner';
 
@@ -2839,7 +2872,11 @@ class _DashboardPlaceholderScreenState
                 ),
               ),
 
-              if (canPos || canOrders || canTables || canShifts) ...[
+              if (canPos ||
+                  canOrders ||
+                  canTablesNav ||
+                  canBookingsNav ||
+                  canShifts) ...[
                 _buildNavSectionHeader('Kasir & Penjualan'),
                 if (canPos)
                   _buildNavTile(
@@ -2871,7 +2908,7 @@ class _DashboardPlaceholderScreenState
                       ),
                     ),
                   ),
-                if (canTables) ...[
+                if (canTablesNav)
                   _buildNavTile(
                     key: itemKey('drawer_tables_button'),
                     icon: Icons.table_restaurant_outlined,
@@ -2884,10 +2921,11 @@ class _DashboardPlaceholderScreenState
                       ),
                     ),
                   ),
+                if (canBookingsNav)
                   _buildNavTile(
                     key: itemKey('drawer_bookings_button'),
                     icon: Icons.event_seat_outlined,
-                    title: 'Pesan Meja',
+                    title: 'Reservasi Meja',
                     onTap: () => navigate(
                       AppRoutes.bookings,
                       () => BookingManagementScreen(
@@ -2896,7 +2934,6 @@ class _DashboardPlaceholderScreenState
                       ),
                     ),
                   ),
-                ],
                 if (canShifts)
                   _buildNavTile(
                     key: itemKey('drawer_shifts_button'),

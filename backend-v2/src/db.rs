@@ -1,6 +1,7 @@
 use crate::error::AppError;
-use serde_json::Value;
-use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
+use serde_json::{json, Value};
+use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Row, Transaction};
+use std::collections::BTreeSet;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -75,6 +76,348 @@ pub async fn write_audit_log(
     .await?;
 
     Ok(())
+}
+
+/// Ensures new Rust v2.1+ tables (`tenant_divisions`, `membership_divisions`)
+/// and RLS compatibility policies exist without requiring a separate PHP run.
+pub async fn ensure_v2_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let statements = [
+        r#"
+        CREATE TABLE IF NOT EXISTS tenant_divisions (
+            id UUID PRIMARY KEY,
+            tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            name VARCHAR(100) NOT NULL,
+            slug VARCHAR(100) NOT NULL,
+            description TEXT NULL,
+            permissions JSONB NOT NULL DEFAULT '[]'::jsonb,
+            is_default BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT uq_tenant_divisions_slug UNIQUE (tenant_id, slug)
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS idx_tenant_divisions_tenant ON tenant_divisions(tenant_id)",
+        r#"
+        CREATE TABLE IF NOT EXISTS membership_divisions (
+            membership_id UUID NOT NULL REFERENCES user_tenant_memberships(id) ON DELETE CASCADE,
+            division_id UUID NOT NULL REFERENCES tenant_divisions(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (membership_id, division_id)
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS idx_membership_divisions_div ON membership_divisions(division_id)",
+        "ALTER TABLE user_tenant_memberships ADD COLUMN IF NOT EXISTS custom_permissions JSONB NULL",
+        "DROP POLICY IF EXISTS outlets_tenant_isolation_policy ON outlets",
+        r#"
+        CREATE POLICY outlets_tenant_isolation_policy ON outlets
+            FOR ALL
+            USING (
+                tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
+                OR NULLIF(current_setting('app.is_platform_context', true), '') = 'true'
+            )
+            WITH CHECK (
+                tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
+                OR NULLIF(current_setting('app.is_platform_context', true), '') = 'true'
+            )
+        "#,
+    ];
+
+    for sql in statements {
+        sqlx::query(sql).execute(pool).await?;
+    }
+
+    Ok(())
+}
+
+/// Seeds practical Indonesian default divisions for a tenant if none exist yet.
+pub async fn ensure_default_divisions(pool: &PgPool, tenant_id: Uuid) -> Result<(), AppError> {
+    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_divisions WHERE tenant_id = $1")
+        .bind(tenant_id)
+        .fetch_one(pool)
+        .await?;
+
+    if existing > 0 {
+        return Ok(());
+    }
+
+    let defaults: [(&str, &str, &str, &[&str]); 6] = [
+        (
+            "Kasir",
+            "kasir",
+            "Transaksi penjualan kasir, pembayaran, cetak struk, dan buka/tutup kasir.",
+            &[
+                "pos.view",
+                "pos.sell",
+                "pos.create",
+                "pos.finalize",
+                "pos.history.view",
+                "payment.view",
+                "payment.create",
+                "payment.process",
+                "receipt.view",
+                "receipt.reprint",
+                "shift.view",
+                "shift.open",
+                "shift.close",
+                "cash.view",
+                "cash.in",
+                "cash.out",
+                "catalog.view",
+                "customer.view",
+                "customer.create",
+                "loyalty.view",
+                "loyalty.redeem",
+            ],
+        ),
+        (
+            "Dapur & Pesanan",
+            "dapur",
+            "Memantau pesanan masuk dari kasir/QR meja, memproses antrean, dan cek resep.",
+            &[
+                "order.view",
+                "order.manage",
+                "catalog.view",
+                "recipe.view",
+                "inventory.view",
+                "notification.view",
+                "notification.read",
+            ],
+        ),
+        (
+            "Gudang & Stok",
+            "gudang",
+            "Kelola stok barang, stock opname inti & eceran, transfer stok, dan belanja pemasok.",
+            &[
+                "inventory.view",
+                "inventory.adjust",
+                "inventory.opname.create",
+                "inventory.opname.review",
+                "inventory.transfer.create",
+                "inventory.transfer.receive",
+                "inventory.threshold.manage",
+                "purchasing.view",
+                "purchasing.create",
+                "purchasing.update",
+                "purchasing.submit",
+                "purchasing.receive",
+                "purchasing.supplier.manage",
+                "catalog.view",
+                "notification.view",
+                "notification.read",
+            ],
+        ),
+        (
+            "Pelayan & Meja",
+            "pelayan",
+            "Mengatur daftar & denah meja, reservasi tamu, dan membuat pesanan meja.",
+            &[
+                "table.view",
+                "table.manage",
+                "booking.view",
+                "booking.manage",
+                "order.view",
+                "order.manage",
+                "catalog.view",
+                "pos.view",
+                "pos.create",
+                "customer.view",
+            ],
+        ),
+        (
+            "Keuangan & Admin",
+            "keuangan",
+            "Mencatat pengeluaran, mencocokkan pembayaran, dan membaca laporan keuangan usaha.",
+            &[
+                "dashboard.view",
+                "report.view",
+                "finance.view",
+                "finance.report.view",
+                "finance.expense.view",
+                "finance.expense.create",
+                "finance.expense.update",
+                "finance.expense.post",
+                "payment.view",
+                "payment.reconcile",
+                "shift.view",
+                "cash.view",
+                "notification.view",
+                "notification.read",
+            ],
+        ),
+        (
+            "Supervisor / Kepala Toko",
+            "supervisor",
+            "Pengawasan operasional harian, persetujuan opname & PO, retur/diskon, dan laporan.",
+            &[
+                "dashboard.view",
+                "pos.view",
+                "pos.sell",
+                "pos.create",
+                "pos.finalize",
+                "pos.discount",
+                "pos.cancel",
+                "pos.refund",
+                "pos.history.view",
+                "order.view",
+                "order.manage",
+                "table.view",
+                "table.manage",
+                "booking.view",
+                "booking.manage",
+                "shift.view",
+                "shift.open",
+                "shift.close",
+                "cash.view",
+                "cash.in",
+                "cash.out",
+                "cash.adjust",
+                "catalog.view",
+                "catalog.create",
+                "catalog.update",
+                "catalog.category.manage",
+                "catalog.modifier.manage",
+                "inventory.view",
+                "inventory.adjust",
+                "inventory.opname.create",
+                "inventory.opname.review",
+                "inventory.opname.approve",
+                "inventory.transfer.create",
+                "inventory.transfer.approve",
+                "inventory.transfer.receive",
+                "purchasing.view",
+                "purchasing.create",
+                "purchasing.approve",
+                "purchasing.receive",
+                "purchasing.supplier.manage",
+                "recipe.view",
+                "recipe.create",
+                "recipe.update",
+                "customer.view",
+                "customer.create",
+                "customer.update",
+                "customer.history.view",
+                "loyalty.view",
+                "loyalty.redeem",
+                "payment.view",
+                "payment.create",
+                "payment.process",
+                "payment.reconcile",
+                "receipt.view",
+                "receipt.reprint",
+                "finance.expense.view",
+                "finance.expense.create",
+                "finance.report.view",
+                "report.view",
+                "employee.view",
+                "outlet.view",
+                "notification.view",
+                "notification.read",
+            ],
+        ),
+    ];
+
+    for (name, slug, desc, perms) in defaults {
+        let perm_json = json!(perms);
+        sqlx::query(
+            r#"
+            INSERT INTO tenant_divisions (
+                id, tenant_id, name, slug, description, permissions, is_default, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, true, NOW(), NOW())
+            ON CONFLICT (tenant_id, slug) DO NOTHING
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(tenant_id)
+        .bind(name)
+        .bind(slug)
+        .bind(desc)
+        .bind(perm_json)
+        .execute(pool)
+        .await?;
+    }
+
+    Ok(())
+}
+
+/// Resolves a membership's assigned divisions (multi-division union), extra per-user
+/// `custom_permissions`, and the resulting effective permissions set.
+/// Falls back to `role_permissions` if the membership has no divisions assigned yet.
+pub async fn resolve_membership_permissions(
+    pool: &PgPool,
+    membership_id: Uuid,
+    role_id: Uuid,
+    role_slug: &str,
+    custom_permissions: Option<&Value>,
+) -> Result<(Vec<Value>, Vec<String>, Vec<String>), AppError> {
+    let div_rows = sqlx::query(
+        r#"
+        SELECT d.id, d.name, d.slug, d.description, d.permissions, d.is_default
+        FROM tenant_divisions d
+        INNER JOIN membership_divisions md ON md.division_id = d.id
+        WHERE md.membership_id = $1
+        ORDER BY d.name ASC
+        "#,
+    )
+    .bind(membership_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut effective_set: BTreeSet<String> = BTreeSet::new();
+    let mut divisions = Vec::with_capacity(div_rows.len());
+
+    for dr in &div_rows {
+        let perms_val: Value = dr.try_get("permissions").unwrap_or_else(|_| json!([]));
+        let perm_strings: Vec<String> = perms_val
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for p in &perm_strings {
+            effective_set.insert(p.clone());
+        }
+
+        divisions.push(json!({
+            "id": dr.try_get::<Uuid, _>("id").ok(),
+            "name": dr.try_get::<String, _>("name").ok(),
+            "slug": dr.try_get::<String, _>("slug").ok(),
+            "description": dr.try_get::<Option<String>, _>("description").ok().flatten(),
+            "permissions": perm_strings,
+            "is_default": dr.try_get::<bool, _>("is_default").unwrap_or(false),
+        }));
+    }
+
+    if divisions.is_empty() || role_slug.eq_ignore_ascii_case("owner") {
+        let role_perms = sqlx::query_scalar::<_, String>(
+            "SELECT p.slug FROM permissions p INNER JOIN role_permissions rp ON rp.permission_id = p.id WHERE rp.role_id = $1",
+        )
+        .bind(role_id)
+        .fetch_all(pool)
+        .await?;
+
+        for p in role_perms {
+            effective_set.insert(p);
+        }
+    }
+
+    let extra_perms: Vec<String> = custom_permissions
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for p in &extra_perms {
+        effective_set.insert(p.clone());
+    }
+
+    Ok((divisions, extra_perms, effective_set.into_iter().collect()))
 }
 
 /// Ensures the standard Indonesian double-entry Chart of Accounts exists for a tenant.

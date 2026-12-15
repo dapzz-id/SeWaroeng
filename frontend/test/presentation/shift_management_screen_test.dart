@@ -75,7 +75,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Manajemen Shift & Kasir'), findsOneWidget);
+    expect(find.text('Buka / Tutup Kasir'), findsOneWidget);
     expect(find.text('Laci Kasir Belum Dibuka'), findsOneWidget);
     expect(find.byKey(const Key('shift_opening_cash_input')), findsOneWidget);
     expect(find.byKey(const Key('shift_open_button')), findsOneWidget);

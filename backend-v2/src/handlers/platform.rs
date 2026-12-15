@@ -775,17 +775,19 @@ pub async fn tenant_subscription_usage(
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("subscription.view")?;
 
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let outlets_count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM outlets WHERE tenant_id = $1 AND status = 'active'")
             .bind(ctx.tenant_id)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *tx)
             .await?;
     let staff_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_tenant_memberships WHERE tenant_id = $1 AND status = 'active'",
     )
     .bind(ctx.tenant_id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     Ok(ApiResponse::ok(
         json!({

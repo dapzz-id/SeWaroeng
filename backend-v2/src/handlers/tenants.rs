@@ -1,5 +1,5 @@
 use crate::{
-    db::{begin_tenant_tx, ensure_default_accounts, write_audit_log},
+    db::{begin_tenant_tx, ensure_default_accounts, resolve_membership_permissions, write_audit_log},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
     response::ApiResponse,
@@ -106,7 +106,7 @@ pub async fn list_tenants(
     let rows = sqlx::query(
         r#"
         SELECT
-            t.id, t.name, t.slug, t.code, t.business_type, t.status,
+            m.id AS membership_id, t.id, t.name, t.slug, t.code, t.business_type, t.status,
             t.currency, t.timezone, t.settings,
             m.role_id, r.slug AS role_slug, m.outlet_access,
             m.assigned_outlet_ids, m.custom_permissions
@@ -125,23 +125,18 @@ pub async fn list_tenants(
 
     let mut businesses = Vec::new();
     for r in rows {
+        let membership_id: Uuid = r.try_get("membership_id")?;
         let role_id: Uuid = r.try_get("role_id")?;
-        let mut perms = sqlx::query_scalar::<_, String>(
-            "SELECT p.slug FROM permissions p INNER JOIN role_permissions rp ON rp.permission_id = p.id WHERE rp.role_id = $1",
+        let role_slug: String = r.try_get("role_slug")?;
+        let custom_perms: Option<Value> = r.try_get("custom_permissions")?;
+        let (divisions, _extra, perms) = resolve_membership_permissions(
+            &state.pool,
+            membership_id,
+            role_id,
+            &role_slug,
+            custom_perms.as_ref(),
         )
-        .bind(role_id)
-        .fetch_all(&state.pool)
         .await?;
-
-        if let Ok(Some(custom_json)) = r.try_get::<Option<Value>, _>("custom_permissions") {
-            if let Some(arr) = custom_json.as_array() {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        perms.push(s.to_string());
-                    }
-                }
-            }
-        }
 
         let slug: Option<String> = r.try_get("slug")?;
         let code: String = r.try_get("code")?;
@@ -154,7 +149,8 @@ pub async fn list_tenants(
             "currency": r.try_get::<String, _>("currency")?,
             "timezone": r.try_get::<String, _>("timezone")?,
             "settings": r.try_get::<Option<Value>, _>("settings")?.unwrap_or_else(|| json!({})),
-            "role": r.try_get::<String, _>("role_slug")?,
+            "role": role_slug,
+            "divisions": divisions,
             "outlet_access": r.try_get::<String, _>("outlet_access")?,
             "assigned_outlet_ids": r.try_get::<Option<Value>, _>("assigned_outlet_ids")?.unwrap_or_else(|| json!([])),
             "permissions": perms,
@@ -357,7 +353,7 @@ pub async fn show_tenant(
             t.latitude::FLOAT8 AS latitude, t.longitude::FLOAT8 AS longitude,
             t.currency, t.timezone, t.settings,
             m.id AS membership_id, m.role_id, r.slug AS role_slug,
-            m.outlet_access, m.assigned_outlet_ids
+            m.outlet_access, m.assigned_outlet_ids, m.custom_permissions
         FROM user_tenant_memberships m
         INNER JOIN tenants t ON t.id = m.tenant_id
         INNER JOIN roles r ON r.id = m.role_id
@@ -385,34 +381,40 @@ pub async fn show_tenant(
         ));
     }
 
+    let membership_id: Uuid = row.try_get("membership_id")?;
     let role_id: Uuid = row.try_get("role_id")?;
     let role_slug: String = row.try_get("role_slug")?;
     let outlet_access: String = row.try_get("outlet_access")?;
     let assigned_outlet_ids: Value = row
         .try_get::<Option<Value>, _>("assigned_outlet_ids")?
         .unwrap_or_else(|| json!([]));
+    let custom_perms: Option<Value> = row.try_get("custom_permissions")?;
 
-    let perms = sqlx::query_scalar::<_, String>(
-        "SELECT p.slug FROM permissions p INNER JOIN role_permissions rp ON rp.permission_id = p.id WHERE rp.role_id = $1",
+    let (_divisions, _extra, perms) = resolve_membership_permissions(
+        &state.pool,
+        membership_id,
+        role_id,
+        &role_slug,
+        custom_perms.as_ref(),
     )
-    .bind(role_id)
-    .fetch_all(&state.pool)
     .await?;
 
+    let mut outlet_tx = begin_tenant_tx(&state.pool, tenant_id).await?;
     let outlets_rows = sqlx::query(
         r#"
         SELECT id, tenant_id, name, code, status, address, address_line,
                city, province, postal_code, phone_number,
                latitude::FLOAT8 AS latitude, longitude::FLOAT8 AS longitude,
-               timezone, operating_hours
+               timezone, operating_hours, settings
         FROM outlets
         WHERE tenant_id = $1 AND status = 'active'
         ORDER BY created_at ASC
         "#,
     )
     .bind(tenant_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *outlet_tx)
     .await?;
+    outlet_tx.commit().await?;
 
     let assigned_set: Vec<String> = assigned_outlet_ids
         .as_array()
@@ -687,6 +689,9 @@ pub async fn update_tenant(
 
     tx.commit().await?;
 
+    let perms_list: Vec<String> = tenant_ctx.permissions.iter().cloned().collect();
+    let assigned_list = json!(tenant_ctx.assigned_outlet_ids);
+
     Ok(ApiResponse::ok(
         json!({
             "id": tenant_id,
@@ -707,6 +712,10 @@ pub async fn update_tenant(
             "currency": new_currency,
             "timezone": new_tz,
             "settings": settings_val,
+            "role": tenant_ctx.role_slug,
+            "outlet_access": tenant_ctx.outlet_access,
+            "assigned_outlet_ids": assigned_list,
+            "permissions": perms_list,
         }),
         Some("Business profile updated successfully."),
     ))
@@ -718,6 +727,7 @@ pub async fn list_outlets(
     auth: AuthUserContext,
 ) -> Result<Response, AppError> {
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let rows = sqlx::query(
         r#"
         SELECT id, tenant_id, name, code, address, address_line, city, province,
@@ -728,8 +738,9 @@ pub async fn list_outlets(
         "#,
     )
     .bind(ctx.tenant_id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let list: Vec<Value> = rows
         .into_iter()
@@ -842,6 +853,7 @@ pub async fn show_outlet(
         ));
     }
 
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let r = sqlx::query(
         r#"
         SELECT id, tenant_id, name, code, address, address_line, city, province,
@@ -853,9 +865,10 @@ pub async fn show_outlet(
     )
     .bind(ctx.tenant_id)
     .bind(outlet_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
+    tx.commit().await?;
 
     Ok(ApiResponse::ok(
         json!({
@@ -893,6 +906,8 @@ pub async fn update_outlet(
         ));
     }
 
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+
     let current = sqlx::query(
         r#"
         SELECT name, address, address_line, city, province, postal_code,
@@ -902,7 +917,7 @@ pub async fn update_outlet(
     )
     .bind(ctx.tenant_id)
     .bind(outlet_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
 
@@ -917,8 +932,6 @@ pub async fn update_outlet(
         .settings
         .or_else(|| current.try_get::<Option<Value>, _>("settings").ok().flatten())
         .unwrap_or_else(|| json!({}));
-
-    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
 
     sqlx::query(
         r#"
@@ -991,12 +1004,14 @@ pub async fn verify_outlet_access(
             "OUTLET_ACCESS_DENIED",
         ));
     }
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let name: String = sqlx::query_scalar("SELECT name FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1")
         .bind(ctx.tenant_id)
         .bind(outlet_id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
+    tx.commit().await?;
 
     Ok(ApiResponse::ok(
         json!({

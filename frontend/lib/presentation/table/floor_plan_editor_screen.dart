@@ -344,6 +344,79 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
     );
   }
 
+  void _showAddTableModal() {
+    final codeCtrl = TextEditingController(
+      text: 'M-${(_currentTables.length + 1).toString().padLeft(2, '0')}',
+    );
+    final nameCtrl = TextEditingController(
+      text: 'Meja ${_currentTables.length + 1}',
+    );
+    final capCtrl = TextEditingController(text: '4');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tambah Meja ke Denah'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: codeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Kode Meja',
+                  hintText: 'Contoh: M-01',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Meja',
+                  hintText: 'Contoh: Meja 1 / VIP 1',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: capCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Kapasitas (Orang)',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final code = codeCtrl.text.trim();
+              final name = nameCtrl.text.trim();
+              final cap = int.tryParse(capCtrl.text.trim()) ?? 4;
+              if (name.isEmpty) return;
+              Navigator.pop(ctx);
+              final ok = await widget.tableService.createTable(
+                outletId: widget.outletId,
+                code: code.isEmpty ? 'M-${_currentTables.length + 1}' : code,
+                name: name,
+                capacity: cap,
+              );
+              if (ok && mounted) {
+                await _loadData();
+              }
+            },
+            child: const Text('Simpan Meja'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showAddTextDialog() {
     final textCtrl = TextEditingController(text: 'PINTU MASUK');
 
@@ -548,6 +621,12 @@ class _FloorPlanEditorScreenState extends State<FloorPlanEditorScreen> {
                   ),
                   const SizedBox(width: 12),
 
+                  FilledButton.icon(
+                    onPressed: _showAddTableModal,
+                    icon: const Icon(Icons.add_rounded, size: 17),
+                    label: const Text('Tambah Meja'),
+                  ),
+                  const SizedBox(width: 8),
                   OutlinedButton.icon(
                     onPressed: _showAddTextDialog,
                     icon: const Icon(Icons.title, size: 17),

@@ -472,16 +472,32 @@ pub async fn ai_copilot_query(
         )
     };
 
+    let intent = if q_lower.contains("stok") || q_lower.contains("habis") || q_lower.contains("opname") {
+        "inventory_low_stock"
+    } else if q_lower.contains("laris") || q_lower.contains("produk") || q_lower.contains("menu") {
+        "top_products"
+    } else {
+        "daily_summary"
+    };
+
+    let metrics = json!({
+        "today_sales_minor": today_sales,
+        "today_transactions": today_tx,
+        "low_stock_count": low_stock_cnt,
+        "top_product_30d": top_item,
+    });
+
     Ok(ApiResponse::ok(
         json!({
+            "intent": intent,
+            "success": true,
+            "reply_text": answer,
+            "period": "Hari ini",
+            "source": "Data Operasional SeWaroeng",
             "question": question,
             "answer": answer,
-            "metrics": {
-                "today_sales_minor": today_sales,
-                "today_transactions": today_tx,
-                "low_stock_count": low_stock_cnt,
-                "top_product_30d": top_item,
-            }
+            "data": metrics,
+            "metrics": metrics,
         }),
         None,
     ))

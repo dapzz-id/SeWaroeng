@@ -3,6 +3,7 @@ import '../../core/table/table_models.dart';
 import '../../core/table/table_service.dart';
 import '../../core/tenant/tenant_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/app_workspace_shell.dart';
 import 'floor_plan_canvas.dart';
 import 'floor_plan_editor_screen.dart';
 
@@ -31,16 +32,46 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
   void initState() {
     super.initState();
     widget.tableService.addListener(_onServiceChanged);
+    widget.tenantService.addListener(_onTenantChanged);
+    _syncSelectedOutlet();
+    if (widget.tenantService.outlets.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await widget.tenantService.loadOutlets();
+        if (mounted) {
+          _syncSelectedOutlet();
+          _loadData();
+        }
+      });
+    } else {
+      _loadData();
+    }
+  }
+
+  void _syncSelectedOutlet() {
+    if (_selectedOutletId != null &&
+        widget.tenantService.outlets.any((o) => o.id == _selectedOutletId)) {
+      return;
+    }
     _selectedOutletId = widget.tenantService.activeOutlet?.id ??
         (widget.tenantService.outlets.isNotEmpty
             ? widget.tenantService.outlets.first.id
             : null);
-    _loadData();
+  }
+
+  void _onTenantChanged() {
+    if (!mounted) return;
+    final prev = _selectedOutletId;
+    _syncSelectedOutlet();
+    if (_selectedOutletId != prev) {
+      setState(() {});
+      _loadData();
+    }
   }
 
   @override
   void dispose() {
     widget.tableService.removeListener(_onServiceChanged);
+    widget.tenantService.removeListener(_onTenantChanged);
     super.dispose();
   }
 
@@ -58,38 +89,63 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
     }
   }
 
-  void _openFloorPlanEditor() {
-    if (_selectedOutletId != null && widget.tenantService.outlets.isNotEmpty) {
-      final outlet = widget.tenantService.outlets.firstWhere(
-        (o) => o.id == _selectedOutletId,
-        orElse: () => widget.tenantService.outlets.first,
-      );
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (ctx) => FloorPlanEditorScreen(
-            tableService: widget.tableService,
-            outletId: _selectedOutletId!,
-            outletName: outlet.name,
-          ),
-        ),
-      ).then((_) => _loadData());
+  Future<void> _openFloorPlanEditor() async {
+    if (_selectedOutletId == null || widget.tenantService.outlets.isEmpty) {
+      await widget.tenantService.loadOutlets();
+      if (!mounted) return;
+      _syncSelectedOutlet();
     }
+
+    if (_selectedOutletId == null || widget.tenantService.outlets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pilih atau buat cabang terlebih dahulu di menu Cabang / Outlet.',
+          ),
+          backgroundColor: AppColors.amber,
+        ),
+      );
+      return;
+    }
+
+    final outlet = widget.tenantService.outlets.firstWhere(
+      (o) => o.id == _selectedOutletId,
+      orElse: () => widget.tenantService.outlets.first,
+    );
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => FloorPlanEditorScreen(
+          tableService: widget.tableService,
+          outletId: outlet.id,
+          outletName: outlet.name,
+        ),
+      ),
+    );
+    if (mounted) _loadData();
   }
 
   @override
   Widget build(BuildContext context) {
     final service = widget.tableService;
     final outlets = widget.tenantService.outlets;
+    final insideShell = AppWorkspaceShellScope.maybeOf(context) != null;
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
-        title: const Text('Reservasi & Booking Meja'),
+        automaticallyImplyLeading: !insideShell,
+        title: const Text('Reservasi & Pesan Meja'),
         actions: [
+          FilledButton.icon(
+            onPressed: _showAddBookingDialog,
+            icon: const Icon(Icons.add_rounded, size: 17),
+            label: const Text('Buat Reservasi'),
+          ),
+          const SizedBox(width: 8),
           IconButton(
             icon: const Icon(Icons.tune),
-            tooltip: 'Atur Denah Meja (Pemilik)',
+            tooltip: 'Atur Denah Meja',
             onPressed: _openFloorPlanEditor,
           ),
           IconButton(
@@ -97,6 +153,7 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
             onPressed: _loadData,
             tooltip: 'Segarkan',
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: Column(
@@ -128,13 +185,19 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
                   flex: 3,
                   child: DropdownButtonFormField<String>(
                     initialValue: _selectedOutletId,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Outlet',
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
                     items: outlets
-                        .map((o) => DropdownMenuItem(value: o.id, child: Text(o.name)))
+                        .map(
+                          (o) => DropdownMenuItem(
+                            value: o.id,
+                            child: Text(o.name, overflow: TextOverflow.ellipsis),
+                          ),
+                        )
                         .toList(),
                     onChanged: (val) {
                       setState(() {
@@ -153,7 +216,7 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
                       ButtonSegment(
                         value: 0,
                         icon: Icon(Icons.map_outlined),
-                        label: Text('Denah Bioskop'),
+                        label: Text('Denah Meja'),
                       ),
                       ButtonSegment(
                         value: 1,
@@ -171,7 +234,7 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
             ),
           ),
 
-          // Main Body: Tab 0 (Cinema-Style Interactive Floor Plan) vs Tab 1 (List of Bookings)
+          // Main Body: Tab 0 (Interactive Table Floor Plan) vs Tab 1 (List of Bookings)
           Expanded(
             child: _activeTabIndex == 0
                 ? _buildInteractiveFloorPlanView()
@@ -189,7 +252,7 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
     );
   }
 
-  /// 🗺️ CINEMA-STYLE INTERACTIVE FLOOR PLAN VIEW
+  /// Interactive Table Floor Plan View
   Widget _buildInteractiveFloorPlanView() {
     final service = widget.tableService;
     final floorPlan = service.floorPlan;
@@ -248,20 +311,67 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
 
         // Zoomable & Pannable Floor Plan Canvas
         Expanded(
-          child: FloorPlanCanvas(
-            floorPlan: activeFloorPlan,
-            tables: tables,
-            isEditor: false,
-            selectedTable: _selectedTableForBooking,
-            onTableSelected: (table) {
-              setState(() {
-                _selectedTableForBooking = table;
-              });
-            },
-          ),
+          child: tables.isEmpty
+              ? Center(
+                  child: Container(
+                    margin: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(24),
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.table_restaurant_outlined,
+                          size: 48,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Denah meja masih kosong',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Tambahkan meja dan susun posisinya agar tamu atau kasir bisa langsung memilih meja di denah.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _openFloorPlanEditor,
+                          icon: const Icon(Icons.edit_rounded, size: 17),
+                          label: const Text('Buka Editor & Tambah Meja'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : FloorPlanCanvas(
+                  floorPlan: activeFloorPlan,
+                  tables: tables,
+                  isEditor: false,
+                  selectedTable: _selectedTableForBooking,
+                  onTableSelected: (table) {
+                    setState(() {
+                      _selectedTableForBooking = table;
+                    });
+                  },
+                ),
         ),
 
-        // Cinema Ticket Style Bottom Booking Panel
+        // Bottom Booking Panel
         if (_selectedTableForBooking != null) _buildSelectedTableBookingBar(),
       ],
     );
@@ -438,7 +548,7 @@ class _BookingManagementScreenState extends State<BookingManagementScreen> {
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'Buat reservasi meja baru atau pilih meja langsung dari denah bioskop.',
+                            'Buat reservasi meja baru atau pilih meja langsung pada denah meja.',
                             style: TextStyle(color: Colors.grey),
                           ),
                         ],

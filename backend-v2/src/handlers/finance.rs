@@ -633,16 +633,58 @@ async fn compute_pnl_data(
     let net_sales = gross_sales - refunds;
     let gross_profit = net_sales - cogs;
     let net_profit = gross_profit - operating_expenses;
+    let gross_margin_pct = if net_sales > 0 {
+        ((gross_profit as f64 / net_sales as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+    let net_margin_pct = if net_sales > 0 {
+        ((net_profit as f64 / net_sales as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    let cat_rows = sqlx::query(
+        r#"
+        SELECT category, COALESCE(SUM(amount_minor), 0)::BIGINT AS total_minor
+        FROM expenses
+        WHERE tenant_id = $1 AND status = 'posted'
+          AND expense_date BETWEEN $2 AND $3
+          AND ($4::uuid IS NULL OR outlet_id = $4::uuid)
+        GROUP BY category
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(start)
+    .bind(end)
+    .bind(outlet_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut categories = serde_json::Map::new();
+    for cr in cat_rows {
+        if let (Ok(cat), Ok(tot)) = (cr.try_get::<String, _>("category"), cr.try_get::<i64, _>("total_minor")) {
+            categories.insert(cat, json!(tot));
+        }
+    }
 
     Ok(json!({
         "period": { "start_date": start.to_string(), "end_date": end.to_string() },
         "gross_sales_minor": gross_sales,
         "refunds_minor": refunds,
         "net_sales_minor": net_sales,
+        "revenue_minor": net_sales,
         "cogs_minor": cogs,
         "gross_profit_minor": gross_profit,
+        "gross_margin_pct": gross_margin_pct,
         "operating_expenses_minor": operating_expenses,
+        "expense_minor": operating_expenses,
         "net_profit_minor": net_profit,
+        "net_margin_pct": net_margin_pct,
+        "breakdown": {
+            "gross_revenue_minor": gross_sales,
+            "sales_return_minor": refunds,
+            "categories": Value::Object(categories),
+        },
     }))
 }
 
@@ -705,15 +747,46 @@ pub async fn cash_flow(
     .fetch_one(&mut *tx)
     .await?;
 
+    let refunds_cash: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(r.amount_minor), 0)::BIGINT
+        FROM payment_refunds r
+        INNER JOIN payments p ON p.id = r.payment_id AND p.tenant_id = r.tenant_id
+        INNER JOIN sales s ON s.id = p.sale_id AND s.tenant_id = p.tenant_id
+        WHERE r.tenant_id = $1 AND r.status = 'succeeded'
+          AND r.created_at::date BETWEEN $2 AND $3
+          AND ($4::uuid IS NULL OR s.outlet_id = $4::uuid)
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(start)
+    .bind(end)
+    .bind(query.outlet_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
     tx.commit().await?;
-    let net_cashflow = inflows - outflows_expenses;
+    let cash_out = outflows_expenses + refunds_cash;
+    let net_cashflow = inflows - cash_out;
 
     Ok(ApiResponse::ok(
         json!({
             "period": { "start_date": start.to_string(), "end_date": end.to_string() },
+            "opening_cash_minor": 0,
+            "cash_in_minor": inflows,
+            "cash_out_minor": cash_out,
             "cash_inflows_minor": inflows,
-            "cash_outflows_minor": outflows_expenses,
+            "cash_outflows_minor": cash_out,
+            "net_cashflow_minor": net_cashflow,
             "net_cash_flow_minor": net_cashflow,
+            "closing_cash_minor": net_cashflow,
+            "breakdown": {
+                "cash_sales_minor": inflows,
+                "cash_expenses_minor": outflows_expenses,
+                "cash_refunds_minor": refunds_cash,
+                "other_cash_in_minor": 0,
+                "other_cash_out_minor": 0,
+            },
         }),
         None,
     ))
@@ -750,40 +823,77 @@ pub async fn balance_sheet(
     .await?;
     tx.commit().await?;
 
-    let mut assets = Vec::new();
-    let mut liabilities = Vec::new();
-    let mut equity = Vec::new();
+    let mut cash_minor = 0_i64;
+    let mut clearing_minor = 0_i64;
+    let mut inventory_minor = 0_i64;
+    let mut tax_payable_minor = 0_i64;
+    let mut owner_equity_minor = 0_i64;
+    let mut retained_earnings_minor = 0_i64;
     let mut total_assets = 0_i64;
     let mut total_liabilities = 0_i64;
     let mut total_equity = 0_i64;
 
     for r in rows {
+        let code: String = r.try_get("code")?;
         let acct_type: String = r.try_get("type")?;
         let debit: i64 = r.try_get("total_debit")?;
         let credit: i64 = r.try_get("total_credit")?;
         let bal = if acct_type == "asset" { debit - credit } else { credit - debit };
-        let item = json!({
-            "id": r.try_get::<Uuid, _>("id")?,
-            "code": r.try_get::<String, _>("code")?,
-            "name": r.try_get::<String, _>("name")?,
-            "balance_minor": bal,
-        });
         match acct_type.as_str() {
-            "asset" => { total_assets += bal; assets.push(item); }
-            "liability" => { total_liabilities += bal; liabilities.push(item); }
-            _ => { total_equity += bal; equity.push(item); }
+            "asset" => {
+                total_assets += bal;
+                if code == "1000" {
+                    cash_minor += bal;
+                } else if code.starts_with("11") {
+                    clearing_minor += bal;
+                } else if code.starts_with("12") {
+                    inventory_minor += bal;
+                }
+            }
+            "liability" => {
+                total_liabilities += bal;
+                tax_payable_minor += bal;
+            }
+            _ => {
+                total_equity += bal;
+                if code == "3000" {
+                    owner_equity_minor += bal;
+                } else {
+                    retained_earnings_minor += bal;
+                }
+            }
         }
     }
+
+    let total_l_e = total_liabilities + total_equity;
+    let discrepancy = total_assets - total_l_e;
 
     Ok(ApiResponse::ok(
         json!({
             "as_of": end.to_string(),
-            "assets": assets,
-            "liabilities": liabilities,
-            "equity": equity,
+            "as_of_date": end.to_string(),
+            "timezone": "Asia/Jakarta",
+            "assets": {
+                "cash_minor": cash_minor,
+                "clearing_minor": clearing_minor,
+                "inventory_minor": inventory_minor,
+                "total_assets_minor": total_assets,
+            },
+            "liabilities": {
+                "tax_payable_minor": tax_payable_minor,
+                "total_liabilities_minor": total_liabilities,
+            },
+            "equity": {
+                "owner_equity_minor": owner_equity_minor,
+                "retained_earnings_minor": retained_earnings_minor,
+                "total_equity_minor": total_equity,
+            },
             "total_assets_minor": total_assets,
             "total_liabilities_minor": total_liabilities,
             "total_equity_minor": total_equity,
+            "total_liabilities_and_equity_minor": total_l_e,
+            "is_balanced": discrepancy == 0,
+            "discrepancy_minor": discrepancy,
         }),
         None,
     ))
@@ -831,24 +941,40 @@ pub async fn trial_balance(
             let c: i64 = r.try_get("credit_minor").unwrap_or(0);
             sum_debit += d;
             sum_credit += c;
+            let end_d = if d > c { d - c } else { 0 };
+            let end_c = if c > d { c - d } else { 0 };
+            let code = r.try_get::<String, _>("code").unwrap_or_default();
+            let name = r.try_get::<String, _>("name").unwrap_or_default();
+            let atype = r.try_get::<String, _>("type").unwrap_or_default();
             json!({
                 "account_id": r.try_get::<Uuid, _>("id").ok(),
-                "code": r.try_get::<String, _>("code").ok(),
-                "name": r.try_get::<String, _>("name").ok(),
-                "type": r.try_get::<String, _>("type").ok(),
+                "code": code,
+                "account_code": code,
+                "name": name,
+                "account_name": name,
+                "type": atype,
+                "account_type": atype,
                 "debit_minor": d,
                 "credit_minor": c,
+                "total_debit_minor": d,
+                "total_credit_minor": c,
+                "ending_debit_minor": end_d,
+                "ending_credit_minor": end_c,
             })
         })
         .collect();
 
     Ok(ApiResponse::ok(
         json!({
+            "as_of_date": end.to_string(),
+            "timezone": "Asia/Jakarta",
             "period": { "start_date": start.to_string(), "end_date": end.to_string() },
             "accounts": lines,
             "total_debit_minor": sum_debit,
             "total_credit_minor": sum_credit,
+            "is_balanced": sum_debit == sum_credit,
             "balanced": sum_debit == sum_credit,
+            "discrepancy_minor": (sum_debit - sum_credit).abs(),
         }),
         None,
     ))
@@ -865,10 +991,29 @@ pub async fn account_ledger(
     let (start, end) = date_bounds(&query);
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    ensure_default_accounts(&mut tx, ctx.tenant_id).await?;
+
+    let acct_row = if let Some(aid) = query.account_id {
+        sqlx::query("SELECT id, code, name, type FROM accounts WHERE tenant_id = $1 AND id = $2 LIMIT 1")
+            .bind(ctx.tenant_id)
+            .bind(aid)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        sqlx::query("SELECT id, code, name, type FROM accounts WHERE tenant_id = $1 ORDER BY code ASC LIMIT 1")
+            .bind(ctx.tenant_id)
+            .fetch_optional(&mut *tx)
+            .await?
+    };
+
+    let target_acct_id: Option<Uuid> = query
+        .account_id
+        .or_else(|| acct_row.as_ref().and_then(|r| r.try_get("id").ok()));
+
     let rows = sqlx::query(
         r#"
-        SELECT je.entry_number, je.entry_date, je.source_type, je.description AS entry_description,
-               a.code AS account_code, a.name AS account_name,
+        SELECT jl.id, je.id AS entry_id, je.entry_number, je.entry_date, je.source_type, je.source_id,
+               je.description AS entry_description, a.code AS account_code, a.name AS account_name,
                jl.debit_minor, jl.credit_minor, jl.description
         FROM journal_lines jl
         INNER JOIN journal_entries je ON je.id = jl.journal_entry_id AND je.tenant_id = jl.tenant_id
@@ -876,37 +1021,79 @@ pub async fn account_ledger(
         WHERE jl.tenant_id = $1 AND je.status = 'posted'
           AND je.entry_date BETWEEN $2 AND $3
           AND ($4::uuid IS NULL OR jl.account_id = $4::uuid)
-        ORDER BY je.entry_date DESC, je.created_at DESC
+        ORDER BY je.entry_date ASC, je.created_at ASC
         LIMIT 300
         "#,
     )
     .bind(ctx.tenant_id)
     .bind(start)
     .bind(end)
-    .bind(query.account_id)
+    .bind(target_acct_id)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
 
+    let mut running = 0_i64;
+    let mut tot_d = 0_i64;
+    let mut tot_c = 0_i64;
     let list: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let d: Option<NaiveDate> = r.try_get("entry_date").ok();
+            let d: i64 = r.try_get("debit_minor").unwrap_or(0);
+            let c: i64 = r.try_get("credit_minor").unwrap_or(0);
+            tot_d += d;
+            tot_c += c;
+            running += d - c;
+            let ed: Option<NaiveDate> = r.try_get("entry_date").ok();
             json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "entry_id": r.try_get::<Uuid, _>("entry_id").ok(),
                 "entry_number": r.try_get::<String, _>("entry_number").ok(),
-                "entry_date": d.map(|v| v.to_string()),
+                "entry_date": ed.map(|v| v.to_string()),
                 "source_type": r.try_get::<Option<String>, _>("source_type").ok().flatten(),
+                "source_id": r.try_get::<Option<Uuid>, _>("source_id").ok().flatten(),
                 "account_code": r.try_get::<String, _>("account_code").ok(),
                 "account_name": r.try_get::<String, _>("account_name").ok(),
-                "debit_minor": r.try_get::<i64, _>("debit_minor").unwrap_or(0),
-                "credit_minor": r.try_get::<i64, _>("credit_minor").unwrap_or(0),
+                "debit_minor": d,
+                "credit_minor": c,
+                "running_balance_minor": running,
                 "description": r.try_get::<Option<String>, _>("description").ok().flatten()
                     .or_else(|| r.try_get::<Option<String>, _>("entry_description").ok().flatten()),
             })
         })
         .collect();
 
-    Ok(ApiResponse::ok(list, None))
+    let (acct_code, acct_name, acct_type) = match acct_row {
+        Some(ar) => (
+            ar.try_get::<String, _>("code").unwrap_or_else(|_| "1000".into()),
+            ar.try_get::<String, _>("name").unwrap_or_else(|_| "Kas Tunai".into()),
+            ar.try_get::<String, _>("type").unwrap_or_else(|_| "asset".into()),
+        ),
+        None => ("1000".into(), "Kas Tunai".into(), "asset".into()),
+    };
+
+    Ok(ApiResponse::ok(
+        json!({
+            "account": {
+                "code": acct_code,
+                "name": acct_name,
+                "type": acct_type,
+                "normal_balance": if acct_type == "asset" || acct_type == "expense" { "debit" } else { "credit" },
+            },
+            "period": { "start_date": start.to_string(), "end_date": end.to_string() },
+            "opening_balance_minor": 0,
+            "total_debit_minor": tot_d,
+            "total_credit_minor": tot_c,
+            "closing_balance_minor": running,
+            "lines": list,
+            "pagination": {
+                "current_page": 1,
+                "last_page": 1,
+                "total": list.len(),
+            },
+        }),
+        None,
+    ))
 }
 
 pub async fn clearing_summary(
@@ -935,21 +1122,48 @@ pub async fn clearing_summary(
     .bind(end)
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
 
+    let mut total_non_cash = 0_i64;
     let methods: Vec<Value> = rows
         .into_iter()
         .map(|r| {
+            let m = r.try_get::<String, _>("method").unwrap_or_default();
+            let tot = r.try_get::<i64, _>("total_minor").unwrap_or(0);
+            if m != "cash" {
+                total_non_cash += tot;
+            }
             json!({
-                "method": r.try_get::<String, _>("method").ok(),
+                "method": m,
                 "transaction_count": r.try_get::<i64, _>("tx_count").unwrap_or(0),
-                "total_minor": r.try_get::<i64, _>("total_minor").unwrap_or(0),
+                "total_minor": tot,
             })
         })
         .collect();
+    tx.commit().await?;
 
     Ok(ApiResponse::ok(
-        json!({ "period": { "start_date": start.to_string(), "end_date": end.to_string() }, "methods": methods }),
+        json!({
+            "period": { "start_date": start.to_string(), "end_date": end.to_string() },
+            "clearing_ledger": {
+                "account_code": "1100",
+                "debit_minor": total_non_cash,
+                "credit_minor": 0,
+                "net_movement_minor": total_non_cash,
+            },
+            "reconciliation_verification": {
+                "matched_count": 0,
+                "matched_amount_minor": 0,
+                "mismatched_count": 0,
+                "mismatched_amount_minor": 0,
+                "unresolved_count": 0,
+                "unresolved_amount_minor": 0,
+                "settled_count": 0,
+                "settled_amount_minor": 0,
+                "pending_settlement_count": 0,
+                "pending_settlement_amount_minor": 0,
+            },
+            "methods": methods,
+        }),
         None,
     ))
 }

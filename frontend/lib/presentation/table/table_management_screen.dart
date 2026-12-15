@@ -3,6 +3,7 @@ import '../../core/table/table_models.dart';
 import '../../core/table/table_service.dart';
 import '../../core/tenant/tenant_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/app_workspace_shell.dart';
 
 import 'floor_plan_editor_screen.dart';
 
@@ -27,17 +28,79 @@ class _TableManagementScreenState extends State<TableManagementScreen> {
   void initState() {
     super.initState();
     widget.tableService.addListener(_onServiceChanged);
+    widget.tenantService.addListener(_onTenantChanged);
+    _syncSelectedOutlet();
+    if (widget.tenantService.outlets.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await widget.tenantService.loadOutlets();
+        if (mounted) {
+          _syncSelectedOutlet();
+          _loadTables();
+        }
+      });
+    } else {
+      _loadTables();
+    }
+  }
+
+  void _syncSelectedOutlet() {
+    if (_selectedOutletId != null &&
+        widget.tenantService.outlets.any((o) => o.id == _selectedOutletId)) {
+      return;
+    }
     _selectedOutletId = widget.tenantService.activeOutlet?.id ??
         (widget.tenantService.outlets.isNotEmpty
             ? widget.tenantService.outlets.first.id
             : null);
-    _loadTables();
+  }
+
+  void _onTenantChanged() {
+    if (!mounted) return;
+    final prev = _selectedOutletId;
+    _syncSelectedOutlet();
+    if (_selectedOutletId != prev) {
+      setState(() {});
+      _loadTables();
+    }
   }
 
   @override
   void dispose() {
     widget.tableService.removeListener(_onServiceChanged);
+    widget.tenantService.removeListener(_onTenantChanged);
     super.dispose();
+  }
+
+  Future<void> _openFloorPlanEditor() async {
+    if (_selectedOutletId == null || widget.tenantService.outlets.isEmpty) {
+      await widget.tenantService.loadOutlets();
+      if (!mounted) return;
+      _syncSelectedOutlet();
+    }
+    if (_selectedOutletId == null || widget.tenantService.outlets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pilih atau buat cabang terlebih dahulu di menu Cabang / Outlet.'),
+          backgroundColor: AppColors.amber,
+        ),
+      );
+      return;
+    }
+    final outlet = widget.tenantService.outlets.firstWhere(
+      (o) => o.id == _selectedOutletId,
+      orElse: () => widget.tenantService.outlets.first,
+    );
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => FloorPlanEditorScreen(
+          tableService: widget.tableService,
+          outletId: outlet.id,
+          outletName: outlet.name,
+        ),
+      ),
+    );
+    if (mounted) _loadTables();
   }
 
   void _onServiceChanged() {
@@ -56,38 +119,26 @@ class _TableManagementScreenState extends State<TableManagementScreen> {
     final tables = service.tables;
     final outlets = widget.tenantService.outlets;
 
+    final insideShell = AppWorkspaceShellScope.maybeOf(context) != null;
+
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
-        title: const Text('Manajemen Meja & Dine-In'),
+        automaticallyImplyLeading: !insideShell,
+        title: const Text('Daftar & Denah Meja'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.map_outlined),
-            tooltip: 'Atur Tata Letak Denah',
-            onPressed: () {
-              if (_selectedOutletId != null && outlets.isNotEmpty) {
-                final outlet = outlets.firstWhere(
-                  (o) => o.id == _selectedOutletId,
-                  orElse: () => outlets.first,
-                );
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (ctx) => FloorPlanEditorScreen(
-                      tableService: widget.tableService,
-                      outletId: _selectedOutletId!,
-                      outletName: outlet.name,
-                    ),
-                  ),
-                ).then((_) => _loadTables());
-              }
-            },
+          OutlinedButton.icon(
+            icon: const Icon(Icons.map_outlined, size: 17),
+            label: const Text('Edit Denah'),
+            onPressed: _openFloorPlanEditor,
           ),
+          const SizedBox(width: 8),
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: _loadTables,
             tooltip: 'Segarkan',
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: Column(
@@ -118,12 +169,18 @@ class _TableManagementScreenState extends State<TableManagementScreen> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: _selectedOutletId,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
                     items: outlets
-                        .map((o) => DropdownMenuItem(value: o.id, child: Text(o.name)))
+                        .map(
+                          (o) => DropdownMenuItem(
+                            value: o.id,
+                            child: Text(o.name, overflow: TextOverflow.ellipsis),
+                          ),
+                        )
                         .toList(),
                     onChanged: (val) {
                       setState(() => _selectedOutletId = val);

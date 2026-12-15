@@ -221,32 +221,20 @@ impl TenantContext {
         }
 
         let role_id: Uuid = row.try_get("role_id")?;
-        let perm_rows = sqlx::query(
-            r#"
-            SELECT p.slug
-            FROM permissions p
-            INNER JOIN role_permissions rp ON rp.permission_id = p.id
-            WHERE rp.role_id = $1
-            "#,
+        let membership_id: Uuid = row.try_get("membership_id")?;
+        let role_slug: String = row.try_get("role_slug")?;
+        let custom_perms: Option<Value> = row.try_get("custom_permissions")?;
+
+        let (_, _, effective_perms) = crate::db::resolve_membership_permissions(
+            &state.pool,
+            membership_id,
+            role_id,
+            &role_slug,
+            custom_perms.as_ref(),
         )
-        .bind(role_id)
-        .fetch_all(&state.pool)
         .await?;
 
-        let mut permissions: HashSet<String> = perm_rows
-            .into_iter()
-            .filter_map(|r| r.try_get::<String, _>("slug").ok())
-            .collect();
-
-        if let Ok(Some(custom_json)) = row.try_get::<Option<Value>, _>("custom_permissions") {
-            if let Some(arr) = custom_json.as_array() {
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        permissions.insert(s.to_string());
-                    }
-                }
-            }
-        }
+        let permissions: HashSet<String> = effective_perms.into_iter().collect();
 
         let mut assigned_outlet_ids = Vec::new();
         if let Ok(Some(outlets_json)) = row.try_get::<Option<Value>, _>("assigned_outlet_ids") {
@@ -264,7 +252,7 @@ impl TenantContext {
         Ok(TenantContext {
             tenant_id,
             tenant_name: row.try_get("tenant_name")?,
-            role_slug: row.try_get("role_slug")?,
+            role_slug,
             outlet_access: row.try_get("outlet_access")?,
             assigned_outlet_ids,
             permissions,

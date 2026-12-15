@@ -20,11 +20,11 @@ class AiCopilotService extends ChangeNotifier {
     // Add initial assistant greeting
     _messages.add(
       CopilotChatMessage(
-        text: 'Halo! Saya AI Business Copilot SeWaroeng.\n'
-            'Anda dapat menanyakan analisa bisnis harian, seperti:\n'
+        text: 'Halo! Saya Asisten Usaha Pintar SeWaroeng.\n'
+            'Anda dapat menanyakan ringkasan usaha harian, seperti:\n'
             '• "Omzet hari ini?"\n'
-            '• "Produk paling laku minggu ini?"\n'
-            '• "Cek stok kopi?"',
+            '• "Produk paling laris minggu ini?"\n'
+            '• "Cek stok menipis?"',
         isUser: false,
         timestamp: DateTime.now(),
       ),

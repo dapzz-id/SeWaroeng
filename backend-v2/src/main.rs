@@ -1,4 +1,4 @@
-use sewaroeng_backend_v2::{build_router, config::AppConfig, db::create_pg_pool, AppState};
+use sewaroeng_backend_v2::{build_router, config::AppConfig, db::{create_pg_pool, ensure_v2_schema}, AppState};
 use std::net::SocketAddr;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -22,6 +22,10 @@ async fn main() {
     let pool = create_pg_pool(&config.database_url, config.db_max_connections)
         .await
         .expect("Failed to connect to PostgreSQL database");
+
+    ensure_v2_schema(&pool)
+        .await
+        .expect("Failed to initialize v2 schema extensions");
 
     tracing::info!(
         %addr,

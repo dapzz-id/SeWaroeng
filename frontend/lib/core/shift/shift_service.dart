@@ -44,7 +44,7 @@ class ShiftService extends ChangeNotifier {
     _setError(null);
 
     try {
-      final res = await apiClient.get('/outlets/$outletId/shifts/current');
+      final res = await apiClient.get('/api/v1/outlets/$outletId/shifts/current');
       if (res.isSuccess) {
         if (res.data != null && res.data is Map<String, dynamic>) {
           final data = res.data as Map<String, dynamic>;
@@ -78,7 +78,7 @@ class ShiftService extends ChangeNotifier {
     _setError(null);
 
     try {
-      final res = await apiClient.get('/shifts/$shiftId/summary');
+      final res = await apiClient.get('/api/v1/shifts/$shiftId/summary');
       if (res.isSuccess && res.data is Map<String, dynamic>) {
         final data = res.data as Map<String, dynamic>;
         if (data['shift'] != null) {
@@ -110,7 +110,7 @@ class ShiftService extends ChangeNotifier {
     try {
       final idempotencyKey = _uuid.v7();
       final res = await apiClient.post(
-        '/outlets/$outletId/shifts/open',
+        '/api/v1/outlets/$outletId/shifts/open',
         idempotencyKey: idempotencyKey,
         body: {
           'opening_cash_minor': openingCashMinor,
@@ -119,7 +119,11 @@ class ShiftService extends ChangeNotifier {
       );
 
       if (res.isSuccess && res.data is Map<String, dynamic>) {
-        _currentShift = ShiftModel.fromJson(res.data as Map<String, dynamic>);
+        final data = res.data as Map<String, dynamic>;
+        final shiftJson = data['shift'] is Map<String, dynamic>
+            ? data['shift'] as Map<String, dynamic>
+            : data;
+        _currentShift = ShiftModel.fromJson(shiftJson);
         await refreshSummary(_currentShift!.id);
         return true;
       } else {
@@ -142,7 +146,7 @@ class ShiftService extends ChangeNotifier {
     try {
       final idempotencyKey = _uuid.v7();
       final res = await apiClient.post(
-        '/shifts/$shiftId/cash-in',
+        '/api/v1/shifts/$shiftId/cash-in',
         idempotencyKey: idempotencyKey,
         body: {
           'amount_minor': amountMinor,
@@ -173,7 +177,7 @@ class ShiftService extends ChangeNotifier {
     try {
       final idempotencyKey = _uuid.v7();
       final res = await apiClient.post(
-        '/shifts/$shiftId/cash-out',
+        '/api/v1/shifts/$shiftId/cash-out',
         idempotencyKey: idempotencyKey,
         body: {
           'amount_minor': amountMinor,
@@ -209,7 +213,7 @@ class ShiftService extends ChangeNotifier {
     try {
       final idempotencyKey = _uuid.v7();
       final res = await apiClient.post(
-        '/shifts/$shiftId/adjust',
+        '/api/v1/shifts/$shiftId/adjust',
         idempotencyKey: idempotencyKey,
         body: {
           'amount_minor': amountMinor,
@@ -245,7 +249,7 @@ class ShiftService extends ChangeNotifier {
     try {
       final idempotencyKey = _uuid.v7();
       final res = await apiClient.post(
-        '/shifts/$shiftId/close',
+        '/api/v1/shifts/$shiftId/close',
         idempotencyKey: idempotencyKey,
         body: {
           'actual_closing_cash_minor': actualClosingCashMinor,

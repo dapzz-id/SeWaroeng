@@ -26,7 +26,9 @@ pub struct TableListQuery {
 #[derive(Debug, Deserialize)]
 pub struct SaveFloorPlanRequest {
     pub outlet_id: Option<Uuid>,
-    pub layout: Value,
+    pub floor_plan: Option<Value>,
+    pub tables: Option<Vec<Value>>,
+    pub layout: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,9 +237,42 @@ pub async fn get_floor_plan(
     ctx.require_permission("table.view")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let resolved_outlet_id: Option<Uuid> = match query.outlet_id {
+        Some(oid) => Some(oid),
+        None => {
+            sqlx::query_scalar("SELECT id FROM outlets WHERE tenant_id = $1 AND status = 'active' ORDER BY created_at ASC LIMIT 1")
+                .bind(ctx.tenant_id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+    };
+
+    let mut floor_plan = json!({
+        "canvas_width": 960,
+        "canvas_height": 640,
+        "elements": []
+    });
+
+    if let Some(oid) = resolved_outlet_id {
+        if let Some(Some(settings_val)) = sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT settings FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+        )
+        .bind(ctx.tenant_id)
+        .bind(oid)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            if let Some(fp) = settings_val.get("floor_plan") {
+                if fp.is_object() {
+                    floor_plan = fp.clone();
+                }
+            }
+        }
+    }
+
     let rows = sqlx::query(
         r#"
-        SELECT id, outlet_id, code, name, capacity, status, is_active, metadata
+        SELECT id, tenant_id, outlet_id, code, name, capacity, status, is_active, metadata
         FROM tables
         WHERE tenant_id = $1
           AND ($2::uuid IS NULL OR outlet_id = $2::uuid)
@@ -245,7 +280,7 @@ pub async fn get_floor_plan(
         "#,
     )
     .bind(ctx.tenant_id)
-    .bind(query.outlet_id)
+    .bind(resolved_outlet_id)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -253,21 +288,32 @@ pub async fn get_floor_plan(
     let tables: Vec<Value> = rows
         .into_iter()
         .map(|r| {
-            let meta: Option<Value> = r.try_get("metadata").ok().flatten();
+            let meta = r
+                .try_get::<Option<Value>, _>("metadata")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| json!({}));
             json!({
                 "id": r.try_get::<Uuid, _>("id").ok(),
+                "tenant_id": r.try_get::<Uuid, _>("tenant_id").ok(),
                 "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
                 "code": r.try_get::<String, _>("code").ok(),
                 "name": r.try_get::<String, _>("name").ok(),
                 "capacity": r.try_get::<i32, _>("capacity").unwrap_or(2),
                 "status": r.try_get::<String, _>("status").ok(),
                 "is_active": r.try_get::<bool, _>("is_active").unwrap_or(true),
-                "position": meta.and_then(|m| m.get("floor_position").cloned()),
+                "metadata": meta,
             })
         })
         .collect();
 
-    Ok(ApiResponse::ok(json!({ "tables": tables }), None))
+    Ok(ApiResponse::ok(
+        json!({
+            "floor_plan": floor_plan,
+            "tables": tables,
+        }),
+        None,
+    ))
 }
 
 pub async fn save_floor_plan(
@@ -280,32 +326,85 @@ pub async fn save_floor_plan(
     ctx.require_permission("table.manage")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    if let Some(items) = payload.layout.as_array() {
-        for entry in items {
-            if let Some(table_id_str) = entry.get("id").and_then(Value::as_str) {
-                if let Ok(table_id) = Uuid::parse_str(table_id_str) {
-                    sqlx::query(
-                        r#"
-                        UPDATE tables
-                        SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('floor_position', $3::jsonb),
-                            updated_at = NOW()
-                        WHERE tenant_id = $1 AND id = $2
-                          AND ($4::uuid IS NULL OR outlet_id = $4::uuid)
-                        "#,
-                    )
-                    .bind(ctx.tenant_id)
-                    .bind(table_id)
-                    .bind(entry)
-                    .bind(payload.outlet_id)
-                    .execute(&mut *tx)
-                    .await?;
-                }
+    let outlet_id: Option<Uuid> = match payload.outlet_id {
+        Some(oid) => Some(oid),
+        None => {
+            sqlx::query_scalar("SELECT id FROM outlets WHERE tenant_id = $1 AND status = 'active' ORDER BY created_at ASC LIMIT 1")
+                .bind(ctx.tenant_id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+    };
+
+    if let (Some(oid), Some(ref fp)) = (outlet_id, &payload.floor_plan) {
+        sqlx::query(
+            r#"
+            UPDATE outlets
+            SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object('floor_plan', $3::jsonb),
+                updated_at = NOW()
+            WHERE tenant_id = $1 AND id = $2
+            "#,
+        )
+        .bind(ctx.tenant_id)
+        .bind(oid)
+        .bind(fp)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let entries: Vec<Value> = if let Some(ref tables_vec) = payload.tables {
+        tables_vec.clone()
+    } else if let Some(arr) = payload.layout.as_ref().and_then(|v| v.as_array()) {
+        arr.clone()
+    } else {
+        vec![]
+    };
+
+    for entry in entries {
+        if let Some(table_id_str) = entry.get("id").and_then(Value::as_str) {
+            if let Ok(table_id) = Uuid::parse_str(table_id_str) {
+                let patch_meta = json!({
+                    "x": entry.get("x").cloned().unwrap_or(json!(50)),
+                    "y": entry.get("y").cloned().unwrap_or(json!(50)),
+                    "width": entry.get("width").cloned().unwrap_or(json!(90)),
+                    "height": entry.get("height").cloned().unwrap_or(json!(90)),
+                    "shape": entry.get("shape").cloned().unwrap_or(json!("rect")),
+                    "zone": entry.get("zone").cloned().unwrap_or(json!("indoor")),
+                });
+                let new_name = entry.get("name").and_then(Value::as_str);
+                let new_cap = entry.get("capacity").and_then(Value::as_i64).map(|v| v as i32);
+
+                sqlx::query(
+                    r#"
+                    UPDATE tables
+                    SET name = COALESCE($3, name),
+                        capacity = COALESCE($4, capacity),
+                        metadata = COALESCE(metadata, '{}'::jsonb) || $5::jsonb,
+                        updated_at = NOW()
+                    WHERE tenant_id = $1 AND id = $2
+                      AND ($6::uuid IS NULL OR outlet_id = $6::uuid)
+                    "#,
+                )
+                .bind(ctx.tenant_id)
+                .bind(table_id)
+                .bind(new_name)
+                .bind(new_cap)
+                .bind(&patch_meta)
+                .bind(outlet_id)
+                .execute(&mut *tx)
+                .await?;
             }
         }
     }
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(json!({ "saved": true }), Some("Floor plan updated.")))
+    get_floor_plan(
+        State(state),
+        headers,
+        auth,
+        Query(TableListQuery { outlet_id }),
+    )
+    .await
 }
 
 pub async fn list_tables(

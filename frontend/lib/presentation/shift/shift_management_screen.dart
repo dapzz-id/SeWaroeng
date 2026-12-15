@@ -63,7 +63,7 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
             backgroundColor: AppColors.surface,
             foregroundColor: AppColors.textPrimary,
             title: const Text(
-              'Manajemen Shift & Kasir',
+              'Buka / Tutup Kasir',
               style: TextStyle(
                 color: AppColors.textPrimary,
                 fontWeight: FontWeight.w800,
@@ -74,7 +74,7 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                 key: const Key('shift_refresh_button'),
                 icon: const Icon(Icons.refresh_rounded, color: AppColors.emerald),
                 onPressed: _loadShiftData,
-                tooltip: 'Refresh',
+                tooltip: 'Segarkan',
               ),
             ],
           ),
@@ -109,7 +109,7 @@ class _ShiftManagementScreenState extends State<ShiftManagementScreen> {
                                 SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    'Mutasi laci kasir wajib online untuk menjamin integritas saldo dan audit trail.',
+                                    'Pencatatan uang laci kasir tersimpan langsung ke server agar saldo tetap akurat.',
                                     style: TextStyle(
                                       color: AppColors.skyDark,
                                       fontSize: 13.5,

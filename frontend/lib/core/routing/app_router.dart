@@ -37,7 +37,9 @@ import '../../presentation/employee/employee_management_screen.dart';
 import '../../presentation/finance/finance_overview_screen.dart';
 import '../../presentation/finance/payment_reconciliation_screen.dart';
 import '../../presentation/inventory/inventory_dashboard_screen.dart';
+import '../../presentation/inventory/stock_opname_screen.dart';
 import '../../presentation/landing/landing_screen.dart';
+import '../../presentation/common/app_workspace_shell.dart';
 import '../../presentation/loyalty/loyalty_overview_screen.dart';
 import '../../presentation/notification/notification_list_screen.dart';
 import '../../presentation/order/order_management_screen.dart';
@@ -325,6 +327,16 @@ class AppRouter {
     final activeOutlet = tenantService.activeOutlet;
     final role = (activeTenant?.role ?? 'owner').toLowerCase();
 
+    Widget wrapShell(Widget screen) {
+      return AppWorkspaceShell(
+        currentRoute: path,
+        tenantService: tenantService,
+        authService: authService,
+        notificationService: notificationService,
+        child: screen,
+      );
+    }
+
     switch (path) {
       case AppRoutes.landing:
         return LandingScreen(
@@ -397,153 +409,186 @@ class AppRouter {
         );
 
       case AppRoutes.dashboard:
-        return DashboardPlaceholderScreen(
-          tenantService: tenantService,
-          authService: authService,
-          catalogService: catalogService,
-          inventoryService: inventoryService,
-          purchasingService: purchasingService,
-          shiftService: shiftService,
-          dashboardService: dashboardService,
-          notificationService: notificationService,
-          employeeService: employeeService,
-          customerService: customerService,
-          tableService: tableService,
-          orderService: orderService,
-          recipeService: recipeService,
-          copilotService: aiCopilotService,
-          posService: posService,
-          financeService: financeService,
-          loyaltyService: loyaltyService,
-          subscriptionService: subscriptionService,
-          whatsAppService: whatsappService,
-          paymentGatewayService: paymentService,
-          paymentReconciliationService: paymentReconciliationService,
-          posPaymentService: posPaymentService,
-          superadminService: superadminService,
+        return wrapShell(
+          DashboardPlaceholderScreen(
+            tenantService: tenantService,
+            authService: authService,
+            catalogService: catalogService,
+            inventoryService: inventoryService,
+            purchasingService: purchasingService,
+            shiftService: shiftService,
+            dashboardService: dashboardService,
+            notificationService: notificationService,
+            employeeService: employeeService,
+            customerService: customerService,
+            tableService: tableService,
+            orderService: orderService,
+            recipeService: recipeService,
+            copilotService: aiCopilotService,
+            posService: posService,
+            financeService: financeService,
+            loyaltyService: loyaltyService,
+            subscriptionService: subscriptionService,
+            whatsAppService: whatsappService,
+            paymentGatewayService: paymentService,
+            paymentReconciliationService: paymentReconciliationService,
+            posPaymentService: posPaymentService,
+            superadminService: superadminService,
+          ),
         );
 
       case AppRoutes.pos:
         final posArgs = arguments is PosRouteArgs ? arguments : null;
         final outlet = posArgs?.activeOutlet ?? activeOutlet;
-        return PosScreen(
-          posService: posService,
-          customerService: customerService,
-          paymentService: posPaymentService,
-          loyaltyService: loyaltyService,
-          tableService: tableService,
-          whatsAppService: whatsappService,
-          outletId: outlet?.id ?? 'default',
-          outletName: outlet?.name ?? 'Cabang Utama',
-          activeShiftId: shiftService.currentShift?.id,
-          cashierUserId: authService.state.user?.id,
-          taxRatePercent: outlet?.taxRatePercent ?? 0.0,
-          serviceChargePercent: outlet?.serviceChargePercent ?? 0.0,
-          defaultPrinterIp: outlet?.printerIp,
-          defaultPrinterPort: outlet?.printerPort ?? 9100,
-          receiptFooter: outlet?.receiptFooter,
-          initialOpenSaleId: posArgs?.initialOpenSaleId,
+        return wrapShell(
+          PosScreen(
+            posService: posService,
+            customerService: customerService,
+            paymentService: posPaymentService,
+            loyaltyService: loyaltyService,
+            tableService: tableService,
+            whatsAppService: whatsappService,
+            outletId: outlet?.id ?? 'default',
+            outletName: outlet?.name ?? 'Cabang Utama',
+            activeShiftId: shiftService.currentShift?.id,
+            cashierUserId: authService.state.user?.id,
+            taxRatePercent: outlet?.taxRatePercent ?? 0.0,
+            serviceChargePercent: outlet?.serviceChargePercent ?? 0.0,
+            defaultPrinterIp: outlet?.printerIp,
+            defaultPrinterPort: outlet?.printerPort ?? 9100,
+            receiptFooter: outlet?.receiptFooter,
+            initialOpenSaleId: posArgs?.initialOpenSaleId,
+          ),
         );
 
       case AppRoutes.orders:
-        return OrderManagementScreen(
-          orderService: orderService,
-          tenantService: tenantService,
-          onOpenConvertedSale: (saleId) {
-            navigatorKey.currentState?.pushReplacementNamed(
-              AppRoutes.pos,
-              arguments: PosRouteArgs(
-                activeOutlet: activeOutlet,
-                initialOpenSaleId: saleId,
-              ),
-            );
-          },
+        return wrapShell(
+          OrderManagementScreen(
+            orderService: orderService,
+            tenantService: tenantService,
+            onOpenConvertedSale: (saleId) {
+              navigatorKey.currentState?.pushReplacementNamed(
+                AppRoutes.pos,
+                arguments: PosRouteArgs(
+                  activeOutlet: activeOutlet,
+                  initialOpenSaleId: saleId,
+                ),
+              );
+            },
+          ),
         );
 
       case AppRoutes.tables:
-        return TableManagementScreen(
-          tableService: tableService,
-          tenantService: tenantService,
+        return wrapShell(
+          TableManagementScreen(
+            tableService: tableService,
+            tenantService: tenantService,
+          ),
         );
 
       case AppRoutes.bookings:
-        return BookingManagementScreen(
-          tableService: tableService,
-          tenantService: tenantService,
+        return wrapShell(
+          BookingManagementScreen(
+            tableService: tableService,
+            tenantService: tenantService,
+          ),
         );
 
       case AppRoutes.shifts:
-        return ShiftManagementScreen(
-          shiftService: shiftService,
-          tenantService: tenantService,
+        return wrapShell(
+          ShiftManagementScreen(
+            shiftService: shiftService,
+            tenantService: tenantService,
+          ),
         );
 
       case AppRoutes.catalog:
-        return CatalogScreen(
-          catalogService: catalogService,
-          tenantService: tenantService,
+        return wrapShell(
+          CatalogScreen(
+            catalogService: catalogService,
+            tenantService: tenantService,
+          ),
         );
 
       case AppRoutes.inventory:
-        return InventoryDashboardScreen(inventoryService: inventoryService);
+        return wrapShell(
+          InventoryDashboardScreen(inventoryService: inventoryService),
+        );
+
+      case AppRoutes.stockOpname:
+        return wrapShell(
+          StockOpnameScreen(inventoryService: inventoryService),
+        );
 
       case AppRoutes.purchasing:
-        return PurchaseOrderListScreen(
-          purchasingService: purchasingService,
-          inventoryService: inventoryService,
+        return wrapShell(
+          PurchaseOrderListScreen(
+            purchasingService: purchasingService,
+            inventoryService: inventoryService,
+          ),
         );
 
       case AppRoutes.recipes:
-        return RecipeListScreen(recipeService: recipeService);
+        return wrapShell(RecipeListScreen(recipeService: recipeService));
 
       case AppRoutes.customers:
-        return CustomerListScreen(customerService: customerService);
+        return wrapShell(CustomerListScreen(customerService: customerService));
 
       case AppRoutes.loyalty:
-        return LoyaltyOverviewScreen(loyaltyService: loyaltyService);
+        return wrapShell(LoyaltyOverviewScreen(loyaltyService: loyaltyService));
 
       case AppRoutes.finance:
-        return FinanceOverviewScreen(
-          financeService: financeService,
-          reconciliationService: paymentReconciliationService,
-          userRole: role,
-          outletId: activeOutlet?.id,
+        return wrapShell(
+          FinanceOverviewScreen(
+            financeService: financeService,
+            reconciliationService: paymentReconciliationService,
+            userRole: role,
+            outletId: activeOutlet?.id,
+          ),
         );
 
       case AppRoutes.financeReconciliation:
-        return PaymentReconciliationScreen(
-          reconciliationService: paymentReconciliationService,
+        return wrapShell(
+          PaymentReconciliationScreen(
+            reconciliationService: paymentReconciliationService,
+          ),
         );
 
       case AppRoutes.aiCopilot:
-        return AiCopilotScreen(copilotService: aiCopilotService);
+        return wrapShell(AiCopilotScreen(copilotService: aiCopilotService));
 
       case AppRoutes.employees:
-        return EmployeeManagementScreen(
-          employeeService: employeeService,
-          tenantService: tenantService,
+        return wrapShell(
+          EmployeeManagementScreen(
+            employeeService: employeeService,
+            tenantService: tenantService,
+          ),
         );
 
       case AppRoutes.outlets:
-        return OutletManagementScreen(tenantService: tenantService);
+        return wrapShell(OutletManagementScreen(tenantService: tenantService));
 
       case AppRoutes.businessProfile:
-        return BusinessProfileScreen(tenantService: tenantService);
+        return wrapShell(BusinessProfileScreen(tenantService: tenantService));
 
       case AppRoutes.notifications:
-        return NotificationListScreen(
-          notificationService: notificationService,
-          inventoryService: inventoryService,
-          shiftService: shiftService,
-          tenantService: tenantService,
+        return wrapShell(
+          NotificationListScreen(
+            notificationService: notificationService,
+            inventoryService: inventoryService,
+            shiftService: shiftService,
+            tenantService: tenantService,
+          ),
         );
 
       case AppRoutes.whatsappSettings:
-        return WhatsAppSettingsScreen(whatsAppService: whatsappService);
+        return wrapShell(WhatsAppSettingsScreen(whatsAppService: whatsappService));
 
       case AppRoutes.subscription:
-        return SubscriptionOverviewScreen(
-          subscriptionService: subscriptionService,
+        return wrapShell(
+          SubscriptionOverviewScreen(
+            subscriptionService: subscriptionService,
+          ),
         );
 
       case AppRoutes.admin:

@@ -23,6 +23,7 @@ class AppRoutes {
   static const String shifts = '/shifts';
   static const String catalog = '/catalog';
   static const String inventory = '/inventory';
+  static const String stockOpname = '/inventory/opname';
   static const String purchasing = '/purchasing';
   static const String recipes = '/recipes';
   static const String customers = '/customers';
@@ -99,7 +100,7 @@ class AppRoutes {
       ],
     ),
     bookings: AppRoutePolicy(
-      title: 'Pesan Meja — SeWaroeng',
+      title: 'Reservasi Meja — SeWaroeng',
       requiresAuth: true,
       requiresTenant: true,
       requiredAnyPermissions: [
@@ -130,6 +131,16 @@ class AppRoutes {
       requiresAuth: true,
       requiresTenant: true,
       requiredAnyPermissions: ['inventory.view', 'inventory.adjust'],
+    ),
+    stockOpname: AppRoutePolicy(
+      title: 'Stock Opname — SeWaroeng',
+      requiresAuth: true,
+      requiresTenant: true,
+      requiredAnyPermissions: [
+        'inventory.view',
+        'inventory.opname.create',
+        'inventory.adjust',
+      ],
     ),
     purchasing: AppRoutePolicy(
       title: 'Belanja Stok & Pemasok — SeWaroeng',
@@ -190,7 +201,7 @@ class AppRoutes {
       ],
     ),
     employees: AppRoutePolicy(
-      title: 'Pegawai & Hak Akses — SeWaroeng',
+      title: 'Karyawan & Divisi — SeWaroeng',
       requiresAuth: true,
       requiresTenant: true,
       requiredAnyPermissions: ['employee.view', 'employee.manage'],

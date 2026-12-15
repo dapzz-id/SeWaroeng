@@ -183,8 +183,22 @@ pub fn build_router(state: AppState) -> Router {
             "/tenant/finance-action",
             post(handlers::tenants::finance_action),
         )
-        // Employees & Staff Management
+        // Employees, Divisions & Staff Access Management
         .route("/employees/roles", get(handlers::employees::list_roles))
+        .route(
+            "/employees/permissions-catalog",
+            get(handlers::employees::permissions_catalog),
+        )
+        .route(
+            "/divisions",
+            get(handlers::employees::list_divisions).post(handlers::employees::create_division),
+        )
+        .route(
+            "/divisions/{division_id}",
+            patch(handlers::employees::update_division)
+                .put(handlers::employees::update_division)
+                .delete(handlers::employees::delete_division),
+        )
         .route(
             "/employees",
             get(handlers::employees::list_employees).post(handlers::employees::create_employee),
@@ -193,6 +207,7 @@ pub fn build_router(state: AppState) -> Router {
             "/employees/{id}",
             get(handlers::employees::show_employee)
                 .patch(handlers::employees::update_employee)
+                .put(handlers::employees::update_employee)
                 .delete(handlers::employees::delete_employee),
         )
         // Catalog & Pricing & Modifiers
@@ -214,7 +229,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/products/{product_id}/availability",
-            patch(handlers::catalog::set_product_availability),
+            patch(handlers::catalog::set_product_availability)
+                .post(handlers::catalog::set_product_availability),
         )
         .route(
             "/products/{product_id}/variants",
@@ -327,7 +343,9 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/purchasing/suppliers/{id}",
-            get(handlers::purchasing::show_supplier).patch(handlers::purchasing::update_supplier),
+            get(handlers::purchasing::show_supplier)
+                .patch(handlers::purchasing::update_supplier)
+                .put(handlers::purchasing::update_supplier),
         )
         .route(
             "/purchasing/smart-reorder",
@@ -380,6 +398,10 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::recipes::show_recipe).patch(handlers::recipes::update_recipe),
         )
         .route(
+            "/recipes/{recipe_id}/cost",
+            get(handlers::recipes::resolve_and_cost),
+        )
+        .route(
             "/recipes/{recipe_id}/versions",
             get(handlers::recipes::list_versions).post(handlers::recipes::create_version),
         )
@@ -420,6 +442,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/pos/sales/{sale_id}/voucher",
             delete(handlers::pos::remove_voucher),
+        )
+        .route(
+            "/pos/sales/{sale_id}/remove-voucher",
+            post(handlers::pos::remove_voucher),
         )
         .route(
             "/pos/sales/{sale_id}/cancel",
@@ -478,6 +504,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/payments/{payment_id}/sync",
             post(handlers::payments::sync_payment_status),
+        )
+        .route(
+            "/payments/{payment_id}/sync-status",
+            post(handlers::payments::sync_payment_status),
+        )
+        .route(
+            "/sales/{sale_id}/payments",
+            get(handlers::payments::sale_payments),
         )
         .route(
             "/payments/{payment_id}/cancel",

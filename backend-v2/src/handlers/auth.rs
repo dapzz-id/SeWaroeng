@@ -544,7 +544,8 @@ pub async fn me_with_memberships(
             r.id AS role_id,
             r.slug AS role_slug,
             m.outlet_access,
-            m.assigned_outlet_ids
+            m.assigned_outlet_ids,
+            m.custom_permissions
         FROM user_tenant_memberships m
         INNER JOIN tenants t ON t.id = m.tenant_id
         INNER JOIN roles r ON r.id = m.role_id
@@ -557,19 +558,26 @@ pub async fn me_with_memberships(
 
     let mut memberships = Vec::new();
     for r in rows {
+        let membership_id: Uuid = r.try_get("membership_id")?;
         let role_id: Uuid = r.try_get("role_id")?;
-        let perms = sqlx::query_scalar::<_, String>(
-            "SELECT p.slug FROM permissions p INNER JOIN role_permissions rp ON rp.permission_id = p.id WHERE rp.role_id = $1",
+        let role_slug: String = r.try_get("role_slug")?;
+        let custom_perms: Option<Value> = r.try_get("custom_permissions")?;
+        let (divisions, extra_perms, perms) = crate::db::resolve_membership_permissions(
+            &state.pool,
+            membership_id,
+            role_id,
+            &role_slug,
+            custom_perms.as_ref(),
         )
-        .bind(role_id)
-        .fetch_all(&state.pool)
         .await?;
 
         memberships.push(json!({
-            "id": r.try_get::<Uuid, _>("membership_id")?,
+            "id": membership_id,
             "tenant_id": r.try_get::<Uuid, _>("tenant_id")?,
             "tenant_name": r.try_get::<String, _>("tenant_name")?,
-            "role": r.try_get::<String, _>("role_slug")?,
+            "role": role_slug,
+            "divisions": divisions,
+            "custom_permissions": extra_perms,
             "outlet_access": r.try_get::<String, _>("outlet_access")?,
             "assigned_outlet_ids": r.try_get::<Option<Value>, _>("assigned_outlet_ids")?.unwrap_or_else(|| json!([])),
             "permissions": perms,

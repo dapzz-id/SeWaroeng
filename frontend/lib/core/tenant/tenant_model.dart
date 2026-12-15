@@ -20,6 +20,7 @@ class TenantModel {
   final String outletAccess;
   final List<String> assignedOutletIds;
   final List<String> permissions;
+  final List<String> divisionNames;
   final Map<String, dynamic> settings;
 
   const TenantModel({
@@ -44,68 +45,96 @@ class TenantModel {
     this.outletAccess = 'all',
     this.assignedOutletIds = const [],
     this.permissions = const [],
+    this.divisionNames = const [],
     this.settings = const {},
   });
 
   String get normalizedRole => (role ?? 'owner').toLowerCase();
   bool get isOwner => normalizedRole == 'owner' || permissions.contains('*');
 
+  String get roleOrDivisionDisplay {
+    if (isOwner) return 'Pemilik Usaha';
+    if (divisionNames.isNotEmpty) return divisionNames.join(' • ');
+    switch (normalizedRole) {
+      case 'manager':
+        return 'Manajer';
+      case 'cashier':
+        return 'Kasir';
+      case 'accountant':
+        return 'Bagian Keuangan';
+      case 'staff':
+        return 'Karyawan';
+      default:
+        return role ?? 'Karyawan';
+    }
+  }
+
   /// Configurable business feature keys so any merchant (toko bangunan, warung,
   /// toko kelontong, kafe, restoran) can show only the modules they need.
   static const List<Map<String, String>> configurableFeatures = [
     {
       'key': 'stock_opname',
-      'label': 'Stock Opname (Inti & Eceran)',
+      'label': 'Stock Opname (Barang Inti & Eceran)',
       'subtitle': 'Audit fisik stok barang grosir/inti dan eceran',
     },
     {
       'key': 'purchasing',
-      'label': 'Pembelian & Supplier (PO)',
-      'subtitle': 'Catat kulakan, supplier, dan penerimaan barang',
+      'label': 'Belanja Stok & Pemasok (PO)',
+      'subtitle': 'Catat belanja kulakan, pemasok, dan penerimaan barang',
     },
     {
       'key': 'finance',
-      'label': 'Keuangan & Laporan',
-      'subtitle': 'Pencatatan pengeluaran, arus kas, dan laporan usaha',
+      'label': 'Catatan Keuangan & Laporan',
+      'subtitle': 'Pengeluaran, cocokkan pembayaran, arus kas, dan laporan usaha',
     },
     {
       'key': 'shifts',
-      'label': 'Shift & Laci Kasir',
-      'subtitle': 'Kontrol buka/tutup kasir dan selisih uang tunai',
+      'label': 'Buka / Tutup Kasir & Laci Tunai',
+      'subtitle': 'Kontrol modal awal kasir dan selisih uang tunai',
     },
     {
       'key': 'customers_loyalty',
       'label': 'Pelanggan & Poin Loyalitas',
-      'subtitle': 'Database pelanggan tetap dan promo poin',
+      'subtitle': 'Daftar pelanggan tetap, riwayat belanja, dan poin hadiah',
     },
     {
       'key': 'tables',
-      'label': 'Meja & Reservasi',
-      'subtitle': 'Denah meja dan booking tempat (untuk restoran/kafe)',
+      'label': 'Daftar & Denah Meja',
+      'subtitle': 'Atur meja, kode QR pesan mandiri, dan tata letak (restoran/kafe)',
+    },
+    {
+      'key': 'bookings',
+      'label': 'Reservasi & Pesan Meja',
+      'subtitle': 'Jadwal kedatangan dan pemesanan meja oleh tamu',
     },
     {
       'key': 'orders_kds',
-      'label': 'Dapur & Antrean Pesanan',
-      'subtitle': 'Layar antrean masak dapur dan barista',
+      'label': 'Pesanan Masuk & Dapur',
+      'subtitle': 'Layar antrean masak dapur dan penyiapan pesanan',
     },
     {
       'key': 'recipes',
-      'label': 'Resep & Bahan Baku (BOM)',
-      'subtitle': 'Hitung HPP dan potong stok bahan baku otomatis',
+      'label': 'Resep & Modal Masak',
+      'subtitle': 'Hitung takaran bahan baku dan modal pokok per porsi',
     },
     {
       'key': 'employees',
-      'label': 'Karyawan & Hak Akses',
-      'subtitle': 'Kelola akun staf kasir, gudang, dan manajer',
+      'label': 'Karyawan, Divisi & Hak Akses',
+      'subtitle': 'Kelola akun staf kasir, gudang, pembagian divisi, dan izin fitur',
     },
     {
       'key': 'outlets',
       'label': 'Multi-Cabang / Outlet',
-      'subtitle': 'Kelola lebih dari satu lokasi toko atau gudang',
+      'subtitle': 'Kelola lebih dari satu lokasi toko, cabang, atau gudang',
+    },
+    {
+      'key': 'whatsapp',
+      'label': 'Notifikasi & Struk WhatsApp',
+      'subtitle': 'Kirim struk belanja, konfirmasi pesanan, dan ringkasan harian ke WA',
     },
     {
       'key': 'ai_copilot',
-      'label': 'Asisten Pintar AI',
+      'label': 'Asisten Usaha Pintar',
       'subtitle': 'Tanya ringkasan penjualan, stok menipis, dan saran usaha',
     },
   ];
@@ -122,10 +151,14 @@ class TenantModel {
       'shifts': true,
       'customers_loyalty': true,
       'tables': !isRetailOrService,
+      'bookings': !isRetailOrService,
       'orders_kds': !isRetailOrService,
-      'recipes': !isRetailOrService && businessType != 'production' ? true : (businessType == 'production'),
+      'recipes': !isRetailOrService && businessType != 'production'
+          ? true
+          : (businessType == 'production'),
       'employees': true,
       'outlets': true,
+      'whatsapp': true,
       'ai_copilot': true,
     };
   }
@@ -263,6 +296,11 @@ class TenantModel {
               ?.map((e) => e.toString())
               .toList() ??
           const [],
+      divisionNames: (json['divisions'] as List<dynamic>?)
+              ?.map((e) => e is Map ? (e['name']?.toString() ?? '') : e.toString())
+              .where((s) => s.isNotEmpty)
+              .toList() ??
+          const [],
       settings: json['settings'] is Map
           ? Map<String, dynamic>.from(json['settings'] as Map)
           : const {},
@@ -317,6 +355,7 @@ class TenantModel {
     String? outletAccess,
     List<String>? assignedOutletIds,
     List<String>? permissions,
+    List<String>? divisionNames,
     Map<String, dynamic>? settings,
   }) {
     return TenantModel(
@@ -341,6 +380,7 @@ class TenantModel {
       outletAccess: outletAccess ?? this.outletAccess,
       assignedOutletIds: assignedOutletIds ?? this.assignedOutletIds,
       permissions: permissions ?? this.permissions,
+      divisionNames: divisionNames ?? this.divisionNames,
       settings: settings ?? this.settings,
     );
   }
