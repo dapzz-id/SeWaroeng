@@ -13,6 +13,7 @@ enum _ConsoleSection {
   dashboard,
   tenants,
   plans,
+  upgrades,
 }
 
 enum _TenantStatusFilter {
@@ -48,6 +49,10 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
   _ConsoleSection _activeSection = _ConsoleSection.dashboard;
   _TenantStatusFilter _statusFilter = _TenantStatusFilter.all;
   String _searchQuery = '';
+  String? _upgradeStatusFilter;
+  final TextEditingController _staticQrisCtrl = TextEditingController();
+  final TextEditingController _merchantLabelCtrl = TextEditingController();
+  bool _qrisFieldsInitialized = false;
 
   @override
   void initState() {
@@ -66,10 +71,18 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _staticQrisCtrl.dispose();
+    _merchantLabelCtrl.dispose();
     super.dispose();
   }
 
   void _onChanged() {
+    final qs = widget.superadminService.qrisSettings;
+    if (qs != null && !_qrisFieldsInitialized) {
+      _staticQrisCtrl.text = qs.staticQris;
+      _merchantLabelCtrl.text = qs.merchantLabel;
+      _qrisFieldsInitialized = true;
+    }
     if (mounted) setState(() {});
   }
 
@@ -341,8 +354,14 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
                                       filtered: filtered,
                                       isWide: isWide,
                                     ),
-                                  ] else ...[
+                                  ] else if (_activeSection ==
+                                      _ConsoleSection.plans) ...[
                                     _buildPlansSectionCard(
+                                      s: s,
+                                      isWide: isWide,
+                                    ),
+                                  ] else ...[
+                                    _buildUpgradesAndQueuesSection(
                                       s: s,
                                       isWide: isWide,
                                     ),
@@ -433,6 +452,19 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
                 isActive: _activeSection == _ConsoleSection.plans,
                 onTap: () {
                   setState(() => _activeSection = _ConsoleSection.plans);
+                  onItemSelected?.call();
+                },
+              ),
+              const SizedBox(height: 4),
+              _SidebarNavItem(
+                icon: Icons.qr_code_2_rounded,
+                label: 'Verifikasi QRIS & Queue',
+                isActive: _activeSection == _ConsoleSection.upgrades,
+                onTap: () {
+                  setState(() => _activeSection = _ConsoleSection.upgrades);
+                  widget.superadminService.loadOperationsData(
+                    upgradeStatus: _upgradeStatusFilter,
+                  );
                   onItemSelected?.call();
                 },
               ),
@@ -1806,6 +1838,508 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
               }).toList(),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildUpgradesAndQueuesSection({
+    required SuperadminService s,
+    required bool isWide,
+  }) {
+    final summary = s.upgradeSummary;
+    final txs = s.upgradeTransactions;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Pengaturan QRIS Statis Pusat
+        Container(
+          padding: EdgeInsets.all(isWide ? 22 : 16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE5EAF2)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.qr_code_2_rounded, color: AppColors.primary),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'QRIS Statis Pusat (Static-to-Dynamic Upgrade)',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        Text(
+                          'Payload QRIS statis master milik platform yang dikonversi otomatis ke QRIS dinamis setiap tenant melakukan upgrade paket.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Muat Ulang Data Operasi',
+                    onPressed: () => s.loadOperationsData(
+                      upgradeStatus: _upgradeStatusFilter,
+                    ),
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _merchantLabelCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Merchant Penerima',
+                  hintText: 'SeWaroeng Platform / PT Neura Cakrawira',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _staticQrisCtrl,
+                maxLines: 3,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                decoration: const InputDecoration(
+                  labelText: 'String Payload QRIS Statis EMVCo',
+                  hintText: '000201010211...6304XXXX',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: ElevatedButton.icon(
+                  onPressed: s.isSavingOps
+                      ? null
+                      : () async {
+                          final ok = await s.saveQrisSettings(
+                            staticQris: _staticQrisCtrl.text,
+                            merchantLabel: _merchantLabelCtrl.text,
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'QRIS Statis pusat berhasil disimpan & divalidasi.'
+                                    : (s.errorMessage ?? 'Gagal menyimpan QRIS Statis.'),
+                              ),
+                              backgroundColor:
+                                  ok ? AppColors.successDark : AppColors.rose,
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.save_outlined, size: 18),
+                  label: Text(
+                    s.isSavingOps ? 'Menyimpan...' : 'Simpan QRIS Statis',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+
+        // 2. Ledger Transaksi Upgrade QRIS
+        Container(
+          padding: EdgeInsets.all(isWide ? 22 : 16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE5EAF2)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Ledger Transaksi Upgrade Paket (Non-Webhook Audit)',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Pantau transaksi QRIS Dinamis termasuk pembayaran yang sudah berhasil secara uang namun belum tersinkronisasi otomatis ke sistem.',
+                style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _upgradeFilterChip(s, null, 'Semua (${summary['total'] ?? txs.length})'),
+                  _upgradeFilterChip(
+                    s,
+                    'user_confirmed',
+                    'Perlu Cek Admin (${summary['user_confirmed'] ?? 0})',
+                  ),
+                  _upgradeFilterChip(
+                    s,
+                    'paid_unreconciled',
+                    'Terbayar Belum Sinkron (${summary['paid_unreconciled'] ?? 0})',
+                  ),
+                  _upgradeFilterChip(
+                    s,
+                    'pending_payment',
+                    'Menunggu Bayar (${summary['pending_payment'] ?? 0})',
+                  ),
+                  _upgradeFilterChip(
+                    s,
+                    'verified_paid',
+                    'Terverifikasi (${summary['verified_paid'] ?? 0})',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (txs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: Text(
+                      'Belum ada transaksi upgrade QRIS pada filter ini.',
+                      style: TextStyle(color: AppColors.textSecondary),
+                    ),
+                  ),
+                )
+              else
+                ...txs.map((tx) {
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFAFBFD),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE5EAF2)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${tx.referenceCode} • ${tx.tenantName ?? tx.tenantId} -> ${tx.planName}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (tx.isVerifiedPaid
+                                        ? AppColors.emerald
+                                        : tx.isUnreconciled
+                                            ? AppColors.brandOrange
+                                            : tx.isUserConfirmed
+                                                ? AppColors.sky
+                                                : AppColors.amber)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                tx.statusLabel,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: tx.isVerifiedPaid
+                                      ? AppColors.emeraldDark
+                                      : tx.isUnreconciled
+                                          ? AppColors.brandOrange
+                                          : tx.isUserConfirmed
+                                              ? AppColors.skyDark
+                                              : AppColors.amber,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Nominal QRIS: ${AppFormatters.rupiah(tx.totalAmountMinor)} '
+                          '(Paket ${AppFormatters.rupiah(tx.baseAmountMinor)} + Kode Unik ${tx.uniqueCode})',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (tx.senderName != null && tx.senderName!.isNotEmpty)
+                          Text(
+                            'Pengirim: ${tx.senderName}'
+                            '${tx.paymentProofNote != null ? ' • ${tx.paymentProofNote}' : ''}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        if (tx.adminNotes != null && tx.adminNotes!.isNotEmpty)
+                          Text(
+                            'Catatan Audit: ${tx.adminNotes}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        if (!tx.isVerifiedPaid && tx.status != 'rejected') ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.emerald,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: s.isSavingOps
+                                    ? null
+                                    : () => _verifyUpgradeAction(
+                                          s,
+                                          tx.id,
+                                          'approve',
+                                          'Verifikasi & Aktifkan Paket',
+                                        ),
+                                icon: const Icon(Icons.verified, size: 16),
+                                label: const Text('Verifikasi & Aktifkan'),
+                              ),
+                              if (!tx.isUnreconciled)
+                                OutlinedButton.icon(
+                                  onPressed: s.isSavingOps
+                                      ? null
+                                      : () => _verifyUpgradeAction(
+                                            s,
+                                            tx.id,
+                                            'mark_unreconciled',
+                                            'Tandai Terbayar (Belum Sinkron)',
+                                          ),
+                                  icon: const Icon(Icons.sync_problem, size: 16),
+                                  label: const Text(
+                                    'Tandai Terbayar (Belum Sinkron)',
+                                  ),
+                                ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.rose,
+                                ),
+                                onPressed: s.isSavingOps
+                                    ? null
+                                    : () => _verifyUpgradeAction(
+                                          s,
+                                          tx.id,
+                                          'reject',
+                                          'Tolak / Dana Tidak Masuk',
+                                        ),
+                                icon: const Icon(Icons.close, size: 16),
+                                label: const Text('Tolak'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+
+        // 3. Monitor Antrean Sistem (Queue)
+        Container(
+          padding: EdgeInsets.all(isWide ? 22 : 16),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE5EAF2)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Monitor Antrean Pekerjaan (POS / Booking / Billing Queue)',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (s.queueSummaries.isEmpty)
+                const Text(
+                  'Belum ada aktivitas antrean tercatat.',
+                  style: TextStyle(color: AppColors.textSecondary),
+                )
+              else
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: s.queueSummaries.map((q) {
+                    return Container(
+                      width: isWide ? 220 : double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFAFBFD),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE5EAF2)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Queue: ${q.queueName.toUpperCase()}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Antre: ${q.pending} • Proses: ${q.processing}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          Text(
+                            'Selesai: ${q.completed} • Gagal: ${q.failed + q.dead}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              if (s.recentQueueJobs.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Pekerjaan Terbaru',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                const SizedBox(height: 6),
+                ...s.recentQueueJobs.take(8).map((job) {
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      job.status == 'completed'
+                          ? Icons.check_circle_outline
+                          : job.status == 'failed' || job.status == 'dead'
+                              ? Icons.error_outline
+                              : Icons.schedule,
+                      size: 18,
+                      color: job.status == 'completed'
+                          ? AppColors.emerald
+                          : job.status == 'failed' || job.status == 'dead'
+                              ? AppColors.rose
+                              : AppColors.sky,
+                    ),
+                    title: Text(
+                      '${job.queueName} • ${job.jobType}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: job.lastError != null
+                        ? Text(
+                            job.lastError!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.rose,
+                            ),
+                          )
+                        : null,
+                    trailing: Text(
+                      '${job.status} (${job.attempts}/${job.maxAttempts})',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _upgradeFilterChip(
+    SuperadminService s,
+    String? statusValue,
+    String label,
+  ) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: _upgradeStatusFilter == statusValue,
+      onSelected: (_) {
+        setState(() => _upgradeStatusFilter = statusValue);
+        s.fetchUpgradeTransactions(status: statusValue);
+      },
+    );
+  }
+
+  Future<void> _verifyUpgradeAction(
+    SuperadminService s,
+    String id,
+    String action,
+    String title,
+  ) async {
+    final notesCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: notesCtrl,
+          maxLines: 2,
+          decoration: const InputDecoration(
+            labelText: 'Catatan Audit Mutasi / Admin',
+            hintText: 'Contoh: Dana masuk Rp199.312 pada mutasi BCA pukul 14:25',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Konfirmasi'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ok = await s.verifyUpgradeTransaction(
+      id,
+      action: action,
+      adminNotes: notesCtrl.text,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Status transaksi QRIS berhasil diperbarui.'
+              : (s.errorMessage ?? 'Gagal memperbarui status.'),
+        ),
+        backgroundColor: ok ? AppColors.successDark : AppColors.rose,
       ),
     );
   }

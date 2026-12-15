@@ -1,4 +1,4 @@
-use sewaroeng_backend_v2::{build_router, config::AppConfig, db::{create_pg_pool, ensure_v2_schema}, AppState};
+use sewaroeng_backend_v2::{build_router, config::AppConfig, db::{create_pg_pool, ensure_v2_schema}, queue, AppState};
 use std::net::SocketAddr;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -32,6 +32,8 @@ async fn main() {
         engine = "rust-axum-v2-standalone",
         "Starting SeWaroeng Rust backend-v2 (100% Pure Rust)"
     );
+
+    queue::spawn_queue_worker(pool.clone());
 
     let state = AppState::new(pool, config);
     let app = build_router(state);

@@ -2,6 +2,7 @@ use crate::{
     db::{begin_platform_tx, begin_tenant_tx, write_audit_log},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
+    queue::enqueue_job_tx,
     response::ApiResponse,
     security::{generate_opaque_secret, sha256_hex},
     AppState,
@@ -898,6 +899,23 @@ pub async fn create_booking(
     .bind(payload.notes.as_deref())
     .execute(&mut *tx)
     .await?;
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "booking",
+        "booking.created",
+        Some(ctx.tenant_id),
+        json!({
+            "booking_id": id,
+            "booking_code": code,
+            "outlet_id": payload.outlet_id,
+            "table_id": payload.table_id,
+            "customer_name": customer_name,
+            "party_size": party_size,
+        }),
+    )
+    .await;
+
     tx.commit().await?;
 
     Ok(ApiResponse::success(

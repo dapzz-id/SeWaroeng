@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
+import '../subscription/subscription_models.dart';
 
 class PlatformTenantItem {
   final String id;
@@ -78,17 +79,118 @@ class PlatformPlanItem {
   }
 }
 
+class PlatformQrisSettings {
+  final String staticQris;
+  final String merchantLabel;
+  final bool isConfigured;
+
+  const PlatformQrisSettings({
+    required this.staticQris,
+    required this.merchantLabel,
+    required this.isConfigured,
+  });
+
+  factory PlatformQrisSettings.fromJson(Map<String, dynamic> json) {
+    final qris = (json['static_qris'] as String?) ?? '';
+    return PlatformQrisSettings(
+      staticQris: qris,
+      merchantLabel: (json['merchant_label'] as String?) ?? 'SeWaroeng Platform',
+      isConfigured: (json['is_configured'] as bool?) ?? qris.isNotEmpty,
+    );
+  }
+}
+
+class QueueSummaryItem {
+  final String queueName;
+  final int pending;
+  final int processing;
+  final int completed;
+  final int failed;
+  final int dead;
+
+  const QueueSummaryItem({
+    required this.queueName,
+    required this.pending,
+    required this.processing,
+    required this.completed,
+    required this.failed,
+    required this.dead,
+  });
+
+  factory QueueSummaryItem.fromJson(Map<String, dynamic> json) {
+    return QueueSummaryItem(
+      queueName: (json['queue_name'] as String?) ?? 'default',
+      pending: (json['pending'] as num?)?.toInt() ?? 0,
+      processing: (json['processing'] as num?)?.toInt() ?? 0,
+      completed: (json['completed'] as num?)?.toInt() ?? 0,
+      failed: (json['failed'] as num?)?.toInt() ?? 0,
+      dead: (json['dead'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class QueueJobItem {
+  final String id;
+  final String queueName;
+  final String jobType;
+  final String status;
+  final int attempts;
+  final int maxAttempts;
+  final String? lastError;
+  final String? createdAt;
+  final String? completedAt;
+
+  const QueueJobItem({
+    required this.id,
+    required this.queueName,
+    required this.jobType,
+    required this.status,
+    required this.attempts,
+    required this.maxAttempts,
+    this.lastError,
+    this.createdAt,
+    this.completedAt,
+  });
+
+  factory QueueJobItem.fromJson(Map<String, dynamic> json) {
+    return QueueJobItem(
+      id: (json['id'] as String?) ?? '',
+      queueName: (json['queue_name'] as String?) ?? '',
+      jobType: (json['job_type'] as String?) ?? '',
+      status: (json['status'] as String?) ?? 'pending',
+      attempts: (json['attempts'] as num?)?.toInt() ?? 0,
+      maxAttempts: (json['max_attempts'] as num?)?.toInt() ?? 5,
+      lastError: json['last_error'] as String?,
+      createdAt: json['created_at'] as String?,
+      completedAt: json['completed_at'] as String?,
+    );
+  }
+}
+
 class SuperadminService extends ChangeNotifier {
   final ApiClient apiClient;
 
   List<PlatformTenantItem> _tenants = [];
   List<PlatformPlanItem> _plans = [];
+  PlatformQrisSettings? _qrisSettings;
+  List<SubscriptionUpgradeTransaction> _upgradeTransactions = [];
+  Map<String, int> _upgradeSummary = const {};
+  List<QueueSummaryItem> _queueSummaries = [];
+  List<QueueJobItem> _recentQueueJobs = [];
   bool _isLoading = false;
+  bool _isSavingOps = false;
   String? _errorMessage;
 
   List<PlatformTenantItem> get tenants => _tenants;
   List<PlatformPlanItem> get plans => _plans;
+  PlatformQrisSettings? get qrisSettings => _qrisSettings;
+  List<SubscriptionUpgradeTransaction> get upgradeTransactions =>
+      _upgradeTransactions;
+  Map<String, int> get upgradeSummary => _upgradeSummary;
+  List<QueueSummaryItem> get queueSummaries => _queueSummaries;
+  List<QueueJobItem> get recentQueueJobs => _recentQueueJobs;
   bool get isLoading => _isLoading;
+  bool get isSavingOps => _isSavingOps;
   String? get errorMessage => _errorMessage;
 
   SuperadminService({required this.apiClient});
@@ -164,6 +266,162 @@ class SuperadminService extends ChangeNotifier {
       return false;
     } finally {
       _setLoading(false);
+    }
+  }
+
+  Future<void> loadOperationsData({String? upgradeStatus}) async {
+    await Future.wait([
+      fetchQrisSettings(),
+      fetchUpgradeTransactions(status: upgradeStatus),
+      fetchQueueStats(),
+    ]);
+  }
+
+  Future<PlatformQrisSettings?> fetchQrisSettings() async {
+    try {
+      final res = await apiClient.get<dynamic>('/api/v1/platform/qris-settings');
+      if (res.isSuccess && res.data is Map) {
+        final raw = Map<String, dynamic>.from(res.data as Map);
+        final map = raw['data'] is Map
+            ? Map<String, dynamic>.from(raw['data'] as Map)
+            : raw;
+        _qrisSettings = PlatformQrisSettings.fromJson(map);
+        notifyListeners();
+      }
+    } catch (_) {
+      // Non-fatal on legacy endpoints
+    }
+    return _qrisSettings;
+  }
+
+  Future<bool> saveQrisSettings({
+    required String staticQris,
+    required String merchantLabel,
+  }) async {
+    _isSavingOps = true;
+    _setError(null);
+    try {
+      final res = await apiClient.put<dynamic>(
+        '/api/v1/platform/qris-settings',
+        body: {
+          'static_qris': staticQris.trim(),
+          'merchant_label': merchantLabel.trim(),
+        },
+      );
+      if (res.isSuccess) {
+        await fetchQrisSettings();
+        return true;
+      }
+      _setError(res.message ?? 'Gagal menyimpan QRIS Statis pusat.');
+      return false;
+    } catch (e) {
+      _setError('Kesalahan menyimpan QRIS: $e');
+      return false;
+    } finally {
+      _isSavingOps = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchUpgradeTransactions({String? status}) async {
+    try {
+      final path = status != null && status.isNotEmpty
+          ? '/api/v1/platform/subscription-upgrades?status=$status'
+          : '/api/v1/platform/subscription-upgrades';
+      final res = await apiClient.get<dynamic>(path);
+      if (res.isSuccess && res.data != null) {
+        final raw = res.data;
+        if (raw is Map) {
+          final rawMap = Map<String, dynamic>.from(raw);
+          final dataMap = rawMap['data'] is Map
+              ? Map<String, dynamic>.from(rawMap['data'] as Map)
+              : rawMap;
+          if (dataMap['summary'] is Map) {
+            final sm = Map<String, dynamic>.from(dataMap['summary'] as Map);
+            _upgradeSummary = sm.map(
+              (k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0),
+            );
+          }
+          final items = dataMap['items'] is List
+              ? dataMap['items'] as List
+              : (rawMap['data'] is List ? rawMap['data'] as List : const []);
+          _upgradeTransactions = items
+              .whereType<Map>()
+              .map((e) => SubscriptionUpgradeTransaction.fromJson(
+                    Map<String, dynamic>.from(e),
+                  ))
+              .toList();
+        } else if (raw is List) {
+          _upgradeTransactions = raw
+              .whereType<Map>()
+              .map((e) => SubscriptionUpgradeTransaction.fromJson(
+                    Map<String, dynamic>.from(e),
+                  ))
+              .toList();
+        }
+        notifyListeners();
+      }
+    } catch (_) {
+      // Non-fatal
+    }
+  }
+
+  Future<bool> verifyUpgradeTransaction(
+    String id, {
+    required String action,
+    String? adminNotes,
+  }) async {
+    _isSavingOps = true;
+    _setError(null);
+    try {
+      final res = await apiClient.post<dynamic>(
+        '/api/v1/platform/subscription-upgrades/$id/verify',
+        body: {
+          'action': action,
+          if (adminNotes != null && adminNotes.trim().isNotEmpty)
+            'admin_notes': adminNotes.trim(),
+        },
+      );
+      if (res.isSuccess) {
+        await Future.wait([
+          fetchUpgradeTransactions(),
+          loadDashboard(),
+        ]);
+        return true;
+      }
+      _setError(res.message ?? 'Gagal memproses verifikasi transaksi QRIS.');
+      return false;
+    } catch (e) {
+      _setError('Kesalahan verifikasi QRIS: $e');
+      return false;
+    } finally {
+      _isSavingOps = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchQueueStats() async {
+    try {
+      final res = await apiClient.get<dynamic>('/api/v1/platform/queues');
+      if (res.isSuccess && res.data is Map) {
+        final raw = Map<String, dynamic>.from(res.data as Map);
+        final data = raw['data'] is Map
+            ? Map<String, dynamic>.from(raw['data'] as Map)
+            : raw;
+        final qs = data['queues'] as List? ?? const [];
+        final jobs = data['recent_jobs'] as List? ?? const [];
+        _queueSummaries = qs
+            .whereType<Map>()
+            .map((e) => QueueSummaryItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        _recentQueueJobs = jobs
+            .whereType<Map>()
+            .map((e) => QueueJobItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        notifyListeners();
+      }
+    } catch (_) {
+      // Non-fatal
     }
   }
 }

@@ -11,6 +11,7 @@ import '../../core/table/table_service.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/whatsapp/whatsapp_service.dart';
+import '../common/app_workspace_shell.dart';
 import 'pos_checkout_sheet.dart';
 
 /// Responsive F&B Point of Sale terminal supporting multi-channel orders,
@@ -124,6 +125,18 @@ class _PosScreenState extends State<PosScreen> {
       return;
     }
 
+    if (!widget.posService.canAddVariantQuantity(hit.variant, 1)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Stok ${hit.product.name} (${hit.variant.name}) sudah habis / tidak mencukupi.',
+          ),
+          backgroundColor: AppColors.rose,
+        ),
+      );
+      return;
+    }
+
     widget.posService.addToCart(
       product: hit.product,
       variant: hit.variant,
@@ -152,11 +165,27 @@ class _PosScreenState extends State<PosScreen> {
         );
         return;
       }
+      if (!widget.posService.canAddVariantQuantity(variant, 1)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Stok ${product.name} tidak mencukupi.'),
+            backgroundColor: AppColors.rose,
+          ),
+        );
+        return;
+      }
       widget.posService.addToCart(product: product, variant: variant);
       return;
     }
 
     _showVariantModifierSheet(product);
+  }
+
+  String _formatStockNumber(double value) {
+    if (value < 0) return '0';
+    return value % 1 == 0
+        ? value.toInt().toString()
+        : value.toStringAsFixed(1);
   }
 
   void _showVariantModifierSheet(PosCatalogProduct product) {
@@ -253,13 +282,27 @@ class _PosScreenState extends State<PosScreen> {
                                 final priceLabel = v.hasPrice
                                     ? AppFormatters.rupiah(v.resolvedPrice!.amount)
                                     : 'No Price';
+                                final remStock = widget.posService
+                                    .remainingStockForVariant(v);
+                                final stockText = remStock != null
+                                    ? ' • Stok ${_formatStockNumber(remStock)}'
+                                    : '';
+                                final canSelect = v.hasPrice &&
+                                    (remStock == null ||
+                                        v.allowNegativeStock ||
+                                        remStock > 0.0001);
                                 return ChoiceChip(
-                                  label: Text('${v.name} • $priceLabel'),
+                                  label: Text('${v.name} • $priceLabel$stockText'),
                                   selected: isSelected,
-                                  onSelected: v.hasPrice
-                                      ? (_) => setModalState(
-                                          () => selectedVariant = v,
-                                        )
+                                  onSelected: canSelect
+                                      ? (_) => setModalState(() {
+                                            selectedVariant = v;
+                                            if (remStock != null &&
+                                                !v.allowNegativeStock &&
+                                                qty > remStock.floor()) {
+                                              qty = remStock.floor().clamp(1, 999);
+                                            }
+                                          })
                                       : null,
                                 );
                               }).toList(),
@@ -364,7 +407,11 @@ class _PosScreenState extends State<PosScreen> {
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.add, size: 18),
-                                  onPressed: () => setModalState(() => qty++),
+                                  onPressed: widget.posService
+                                          .canAddVariantQuantity(
+                                              selectedVariant, qty + 1)
+                                      ? () => setModalState(() => qty++)
+                                      : null,
                                 ),
                               ],
                             ),
@@ -378,7 +425,9 @@ class _PosScreenState extends State<PosScreen> {
                                   backgroundColor: AppColors.emerald,
                                   foregroundColor: Colors.white,
                                 ),
-                                onPressed: selectedVariant.hasPrice
+                                onPressed: (selectedVariant.hasPrice &&
+                                        widget.posService.canAddVariantQuantity(
+                                            selectedVariant, qty))
                                     ? () {
                                         for (final group in product.modifierGroups) {
                                           if (group.isRequired) {
@@ -817,7 +866,13 @@ class _PosScreenState extends State<PosScreen> {
         defaultPrinterPort: widget.defaultPrinterPort,
         receiptFooter: widget.receiptFooter,
       ),
-    );
+    ).then((_) {
+      if (mounted &&
+          widget.posService.cartItems.isEmpty &&
+          !widget.posService.isOffline) {
+        widget.posService.fetchCatalog(outletId: widget.outletId);
+      }
+    });
   }
 
   @override
@@ -825,6 +880,7 @@ class _PosScreenState extends State<PosScreen> {
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
+        automaticallyImplyLeading: AppWorkspaceShellScope.maybeOf(context) == null,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1047,6 +1103,33 @@ class _PosScreenState extends State<PosScreen> {
     final defaultVariant =
         product.variants.isNotEmpty ? product.variants.first : null;
     final hasPrice = product.hasActivePrice;
+    final trackedVariants =
+        product.variants.where((v) => v.trackInventory).toList();
+    double? aggregateRemainingStock;
+    bool isTrackedOut = false;
+    bool isTrackedLow = false;
+    String stockUnit = defaultVariant?.stockUnit ?? 'pcs';
+    if (trackedVariants.isNotEmpty) {
+      aggregateRemainingStock = trackedVariants.fold<double>(
+        0,
+        (sum, v) => sum + (widget.posService.remainingStockForVariant(v) ?? 0),
+      );
+      isTrackedOut = trackedVariants.every(
+        (v) =>
+            !v.allowNegativeStock &&
+            (widget.posService.remainingStockForVariant(v) ?? 0) <= 0.0001,
+      );
+      isTrackedLow = !isTrackedOut &&
+          trackedVariants.any(
+            (v) =>
+                v.stockReorderLevel != null &&
+                (widget.posService.remainingStockForVariant(v) ?? 0) <=
+                    v.stockReorderLevel!,
+          );
+      stockUnit = trackedVariants.first.stockUnit;
+    }
+
+    final isInteractive = hasPrice && !isTrackedOut;
     final displayPrice = defaultVariant?.hasPrice == true
         ? AppFormatters.rupiah(defaultVariant!.resolvedPrice!.amount)
         : (product.variants
@@ -1056,13 +1139,13 @@ class _PosScreenState extends State<PosScreen> {
             'Harga belum diset');
 
     return AppInteractiveCard(
-      onTap: hasPrice ? () => _onProductTapped(product) : null,
+      onTap: isInteractive ? () => _onProductTapped(product) : null,
       padding: const EdgeInsets.all(14),
       borderRadius: BorderRadius.circular(16),
-      borderColor: hasPrice
+      borderColor: isInteractive
           ? AppColors.border
           : AppColors.border.withValues(alpha: 0.5),
-      boxShadow: hasPrice ? AppCardShadows.soft : const [],
+      boxShadow: isInteractive ? AppCardShadows.soft : const [],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1080,8 +1163,39 @@ class _PosScreenState extends State<PosScreen> {
                   ),
                 ),
               ),
-              if (product.modifierGroups.isNotEmpty)
+              if (aggregateRemainingStock != null) ...[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: (isTrackedOut
+                            ? AppColors.rose
+                            : isTrackedLow
+                                ? AppColors.amber
+                                : AppColors.emerald)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    isTrackedOut
+                        ? 'Habis'
+                        : '${isTrackedLow ? 'Sisa' : 'Stok'} ${_formatStockNumber(aggregateRemainingStock)} $stockUnit',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: isTrackedOut
+                          ? AppColors.rose
+                          : isTrackedLow
+                              ? AppColors.amber
+                              : AppColors.emeraldDark,
+                    ),
+                  ),
+                ),
+              ],
+              if (product.modifierGroups.isNotEmpty) ...[
+                const SizedBox(width: 4),
                 const Icon(Icons.tune, size: 15, color: AppColors.brandOrange),
+              ],
             ],
           ),
           const SizedBox(height: 8),
@@ -1093,7 +1207,7 @@ class _PosScreenState extends State<PosScreen> {
               style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
-                color: hasPrice ? AppColors.textPrimary : AppColors.textMuted,
+                color: isInteractive ? AppColors.textPrimary : AppColors.textMuted,
               ),
             ),
           ),
@@ -1120,11 +1234,11 @@ class _PosScreenState extends State<PosScreen> {
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     fontFeatures: const [FontFeature.tabularFigures()],
-                    color: hasPrice ? AppColors.emerald : AppColors.rose,
+                    color: isInteractive ? AppColors.emerald : AppColors.rose,
                   ),
                 ),
               ),
-              if (hasPrice)
+              if (isInteractive)
                 Container(
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
@@ -1386,8 +1500,22 @@ class _PosScreenState extends State<PosScreen> {
                   size: 20,
                   color: AppColors.sky,
                 ),
-                onPressed: () => widget.posService
-                    .updateCartItemQuantity(item.id, item.quantity + 1),
+                onPressed: () {
+                  if (!widget.posService
+                      .canAddVariantQuantity(item.variant, 1)) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Stok ${item.product.name} tidak mencukupi.',
+                        ),
+                        backgroundColor: AppColors.rose,
+                      ),
+                    );
+                    return;
+                  }
+                  widget.posService
+                      .updateCartItemQuantity(item.id, item.quantity + 1);
+                },
               ),
             ],
           ),

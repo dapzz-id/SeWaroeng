@@ -2,6 +2,7 @@ use crate::{
     db::{begin_platform_tx, begin_tenant_tx, write_audit_log},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
+    queue::enqueue_job_pool,
     response::ApiResponse,
     AppState,
 };
@@ -11,11 +12,40 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
+use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub struct QrisSettingsRequest {
+    pub static_qris: String,
+    pub merchant_label: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateUpgradeRequest {
+    pub plan_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConfirmUpgradeRequest {
+    pub sender_name: Option<String>,
+    pub payment_proof_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpgradeListQuery {
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyUpgradeRequest {
+    pub action: String,
+    pub admin_notes: Option<String>,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct PaginationQuery {
@@ -1252,4 +1282,759 @@ pub async fn whatsapp_verify_webhook(
 
 pub async fn whatsapp_handle_webhook(Json(_body): Json<Value>) -> Response {
     ApiResponse::ok(json!({ "received": true }), Some("Webhook processed."))
+}
+
+// =========================================================================
+// QRIS STATIC-TO-DYNAMIC (Node.js qris-service + EMVCo fallback) & QUEUE
+// =========================================================================
+
+fn crc16_ccitt_emvco(payload: &str) -> String {
+    let mut crc: u16 = 0xffff;
+    for b in payload.bytes() {
+        let mut x = ((crc >> 8) as u8 ^ b) as u16;
+        x ^= x >> 4;
+        crc = (crc << 8) ^ (x << 12) ^ (x << 5) ^ x;
+    }
+    format!("{crc:04X}")
+}
+
+fn convert_qris_static_to_dynamic_fallback(static_qris: &str, amount_minor: i64) -> Result<String, AppError> {
+    let q = static_qris.trim();
+    if q.len() < 24 || !q.starts_with("0002") {
+        return Err(AppError::validation_field(
+            "static_qris",
+            "Format QRIS statis tidak valid (wajib standar EMVCo).",
+        ));
+    }
+
+    let bytes = q.as_bytes();
+    let mut idx = 0usize;
+    let mut tags: Vec<(String, String)> = Vec::new();
+    while idx + 4 <= bytes.len() {
+        let tag = std::str::from_utf8(&bytes[idx..idx + 2])
+            .map_err(|_| AppError::validation_field("static_qris", "Tag QRIS tidak valid."))?
+            .to_string();
+        let len_str = std::str::from_utf8(&bytes[idx + 2..idx + 4])
+            .map_err(|_| AppError::validation_field("static_qris", "Panjang TLV QRIS tidak valid."))?;
+        let len: usize = len_str
+            .parse()
+            .map_err(|_| AppError::validation_field("static_qris", "Header panjang TLV QRIS bukan angka."))?;
+        let val_start = idx + 4;
+        let val_end = val_start + len;
+        if val_end > bytes.len() {
+            return Err(AppError::validation_field("static_qris", "Payload QRIS terpotong."));
+        }
+        let val = std::str::from_utf8(&bytes[val_start..val_end])
+            .map_err(|_| AppError::validation_field("static_qris", "Nilai TLV QRIS bukan UTF-8."))?
+            .to_string();
+        tags.push((tag, val));
+        idx = val_end;
+    }
+
+    let mut rebuilt = String::new();
+    let amt_str = amount_minor.to_string();
+    let amt_tlv = format!("54{:02}{}", amt_str.len(), amt_str);
+    let mut inserted_amount = false;
+
+    for (tag, val) in tags {
+        if tag == "63" || tag == "54" || tag == "55" || tag == "56" || tag == "57" {
+            continue;
+        }
+        if tag == "01" {
+            rebuilt.push_str("010212");
+            continue;
+        }
+        if tag == "58" && !inserted_amount {
+            rebuilt.push_str(&amt_tlv);
+            inserted_amount = true;
+        }
+        rebuilt.push_str(&format!("{tag}{:02}{val}", val.len()));
+    }
+
+    if !inserted_amount {
+        rebuilt.push_str(&amt_tlv);
+    }
+    rebuilt.push_str("6304");
+    let crc = crc16_ccitt_emvco(&rebuilt);
+    Ok(format!("{rebuilt}{crc}"))
+}
+
+async fn convert_qris_via_node_or_fallback(
+    state: &AppState,
+    static_qris: &str,
+    amount_minor: i64,
+) -> Result<(String, Option<String>), AppError> {
+    let url = format!("{}/api/qris/convert", state.config.qris_service_url);
+    let payload_str = json!({
+        "static_qris": static_qris,
+        "amount": amount_minor,
+    })
+    .to_string();
+
+    let resp = state
+        .http_client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .body(payload_str)
+        .send()
+        .await;
+
+    if let Ok(r) = resp {
+        if r.status().is_success() {
+            if let Ok(bytes) = r.bytes().await {
+                if let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
+                    if let Some(dyn_qris) = body["dynamic_qris"].as_str() {
+                        let png_b64 = body["qr_png_base64"].as_str().map(str::to_string);
+                        return Ok((dyn_qris.to_string(), png_b64));
+                    }
+                }
+            }
+        }
+    }
+
+    let dyn_qris = convert_qris_static_to_dynamic_fallback(static_qris, amount_minor)?;
+    Ok((dyn_qris, None))
+}
+
+pub async fn get_qris_settings(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let row = sqlx::query("SELECT value, updated_at FROM platform_settings WHERE key = 'qris_static' LIMIT 1")
+        .fetch_optional(&state.pool)
+        .await?;
+
+    let (static_qris, merchant_label, updated_at) = match row {
+        Some(r) => {
+            let val: Value = r.try_get("value")?;
+            let upd: DateTime<Utc> = r.try_get("updated_at")?;
+            (
+                val["static_qris"].as_str().unwrap_or("").to_string(),
+                val["merchant_label"].as_str().unwrap_or("SeWaroeng Pusat").to_string(),
+                Some(upd.to_rfc3339()),
+            )
+        }
+        None => (String::new(), "SeWaroeng Pusat".to_string(), None),
+    };
+
+    Ok(ApiResponse::ok(
+        json!({
+            "static_qris": static_qris,
+            "merchant_label": merchant_label,
+            "configured": !static_qris.is_empty(),
+            "updated_at": updated_at,
+        }),
+        None,
+    ))
+}
+
+pub async fn update_qris_settings(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+    Json(payload): Json<QrisSettingsRequest>,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let qris_trimmed = payload.static_qris.trim();
+    convert_qris_static_to_dynamic_fallback(qris_trimmed, 1000)?;
+
+    let label = payload
+        .merchant_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("SeWaroeng Pusat")
+        .to_string();
+
+    let val = json!({
+        "static_qris": qris_trimmed,
+        "merchant_label": label,
+    });
+
+    sqlx::query(
+        r#"
+        INSERT INTO platform_settings (key, value, updated_by, updated_at)
+        VALUES ('qris_static', $1, $2, NOW())
+        ON CONFLICT (key) DO UPDATE SET
+            value = EXCLUDED.value,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = NOW()
+        "#,
+    )
+    .bind(&val)
+    .bind(auth.user_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "static_qris": qris_trimmed,
+            "merchant_label": label,
+            "configured": true,
+        }),
+        Some("Pengaturan QRIS Statis Pusat berhasil disimpan."),
+    ))
+}
+
+pub async fn tenant_list_subscription_plans(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("subscription.view")?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT id, code, name, description, price_minor, currency, billing_interval
+        FROM subscription_plans
+        WHERE is_active = true
+        ORDER BY sort_order ASC, price_minor ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let plans: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "code": r.try_get::<String, _>("code").ok(),
+                "name": r.try_get::<String, _>("name").ok(),
+                "description": r.try_get::<Option<String>, _>("description").ok().flatten(),
+                "price_minor": r.try_get::<i64, _>("price_minor").unwrap_or(0),
+                "currency": r.try_get::<String, _>("currency").unwrap_or_else(|_| "IDR".to_string()),
+                "billing_interval": r.try_get::<String, _>("billing_interval").unwrap_or_else(|_| "monthly".to_string()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(plans, None))
+}
+
+fn format_upgrade_tx_row(r: &sqlx::postgres::PgRow) -> Value {
+    let user_conf: Option<DateTime<Utc>> = r.try_get("user_confirmed_at").ok().flatten();
+    let verified_at: Option<DateTime<Utc>> = r.try_get("verified_at").ok().flatten();
+    let expires_at: Option<DateTime<Utc>> = r.try_get("expires_at").ok();
+    let created_at: Option<DateTime<Utc>> = r.try_get("created_at").ok();
+    json!({
+        "id": r.try_get::<Uuid, _>("id").ok(),
+        "reference_code": r.try_get::<String, _>("reference_code").ok(),
+        "tenant_id": r.try_get::<Uuid, _>("tenant_id").ok(),
+        "tenant_name": r.try_get::<Option<String>, _>("tenant_name").ok().flatten(),
+        "target_plan_id": r.try_get::<Uuid, _>("target_plan_id").ok(),
+        "plan_name": r.try_get::<Option<String>, _>("plan_name").ok().flatten(),
+        "plan_code": r.try_get::<Option<String>, _>("plan_code").ok().flatten(),
+        "base_amount_minor": r.try_get::<i64, _>("base_amount_minor").unwrap_or(0),
+        "unique_code": r.try_get::<i32, _>("unique_code").unwrap_or(0),
+        "total_amount_minor": r.try_get::<i64, _>("total_amount_minor").unwrap_or(0),
+        "dynamic_qris_payload": r.try_get::<String, _>("dynamic_qris_payload").unwrap_or_default(),
+        "qr_png_base64": r.try_get::<Option<String>, _>("qr_png_base64").ok().flatten(),
+        "status": r.try_get::<String, _>("status").unwrap_or_else(|_| "pending_payment".to_string()),
+        "sender_name": r.try_get::<Option<String>, _>("sender_name").ok().flatten(),
+        "payment_proof_note": r.try_get::<Option<String>, _>("payment_proof_note").ok().flatten(),
+        "user_confirmed_at": user_conf.map(|d| d.to_rfc3339()),
+        "verified_at": verified_at.map(|d| d.to_rfc3339()),
+        "admin_notes": r.try_get::<Option<String>, _>("admin_notes").ok().flatten(),
+        "expires_at": expires_at.map(|d| d.to_rfc3339()),
+        "created_at": created_at.map(|d| d.to_rfc3339()),
+    })
+}
+
+pub async fn tenant_list_subscription_upgrades(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("subscription.view")?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT u.*, t.name AS tenant_name, p.name AS plan_name, p.code AS plan_code
+        FROM subscription_upgrade_transactions u
+        LEFT JOIN tenants t ON t.id = u.tenant_id
+        LEFT JOIN subscription_plans p ON p.id = u.target_plan_id
+        WHERE u.tenant_id = $1
+        ORDER BY u.created_at DESC
+        LIMIT 30
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let list: Vec<Value> = rows.iter().map(format_upgrade_tx_row).collect();
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn tenant_create_subscription_upgrade(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateUpgradeRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("subscription.manage")?;
+
+    let plan = sqlx::query(
+        "SELECT id, code, name, price_minor FROM subscription_plans WHERE id = $1 AND is_active = true LIMIT 1",
+    )
+    .bind(payload.plan_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::not_found("Paket langganan tidak ditemukan.", "PLAN_NOT_FOUND"))?;
+
+    let base_amount: i64 = plan.try_get("price_minor")?;
+    if base_amount <= 0 {
+        return Err(AppError::bad_request(
+            "Paket gratis tidak memerlukan pembayaran QRIS.",
+            "FREE_PLAN_NO_PAYMENT",
+        ));
+    }
+
+    let qris_setting: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM platform_settings WHERE key = 'qris_static' LIMIT 1")
+            .fetch_optional(&state.pool)
+            .await?;
+
+    let static_qris = qris_setting
+        .as_ref()
+        .and_then(|v| v["static_qris"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::bad_request(
+                "QRIS Pusat belum dikonfigurasi oleh Superadmin.",
+                "QRIS_NOT_CONFIGURED",
+            )
+        })?
+        .to_string();
+
+    let unique_code: i32 = rand::thread_rng().gen_range(101..=999);
+    let total_amount = base_amount + i64::from(unique_code);
+
+    let (dynamic_qris, qr_png_base64) =
+        convert_qris_via_node_or_fallback(&state, &static_qris, total_amount).await?;
+
+    let tx_id = Uuid::now_v7();
+    let ref_code = format!(
+        "UPG-{}-{}",
+        Utc::now().format("%Y%m%d"),
+        &tx_id.to_string()[..6].to_uppercase()
+    );
+    let expires_at = Utc::now() + Duration::minutes(30);
+
+    sqlx::query(
+        r#"
+        INSERT INTO subscription_upgrade_transactions (
+            id, reference_code, tenant_id, requested_by_user_id, target_plan_id,
+            base_amount_minor, unique_code, total_amount_minor, static_qris_snapshot,
+            dynamic_qris_payload, qr_png_base64, status, expires_at, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending_payment', $12, NOW(), NOW())
+        "#,
+    )
+    .bind(tx_id)
+    .bind(&ref_code)
+    .bind(ctx.tenant_id)
+    .bind(auth.user_id)
+    .bind(payload.plan_id)
+    .bind(base_amount)
+    .bind(unique_code)
+    .bind(total_amount)
+    .bind(&static_qris)
+    .bind(&dynamic_qris)
+    .bind(&qr_png_base64)
+    .bind(expires_at)
+    .execute(&state.pool)
+    .await?;
+
+    let saved = sqlx::query(
+        r#"
+        SELECT u.*, t.name AS tenant_name, p.name AS plan_name, p.code AS plan_code
+        FROM subscription_upgrade_transactions u
+        LEFT JOIN tenants t ON t.id = u.tenant_id
+        LEFT JOIN subscription_plans p ON p.id = u.target_plan_id
+        WHERE u.id = $1
+        LIMIT 1
+        "#,
+    )
+    .bind(tx_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(ApiResponse::created(
+        format_upgrade_tx_row(&saved),
+        Some("Tagihan QRIS Dinamis berhasil dibuat. Scan & bayar sesuai nominal tepat 3 digit akhir."),
+    ))
+}
+
+pub async fn tenant_confirm_subscription_upgrade(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ConfirmUpgradeRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("subscription.manage")?;
+
+    let row = sqlx::query(
+        r#"
+        UPDATE subscription_upgrade_transactions
+        SET status = 'user_confirmed',
+            sender_name = COALESCE($1, sender_name),
+            payment_proof_note = COALESCE($2, payment_proof_note),
+            user_confirmed_at = NOW(),
+            updated_at = NOW()
+        WHERE id = $3 AND tenant_id = $4 AND status IN ('pending_payment', 'paid_unreconciled')
+        RETURNING reference_code, total_amount_minor
+        "#,
+    )
+    .bind(payload.sender_name.as_deref().map(str::trim))
+    .bind(payload.payment_proof_note.as_deref().map(str::trim))
+    .bind(id)
+    .bind(ctx.tenant_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| {
+        AppError::bad_request(
+            "Transaksi upgrade tidak ditemukan atau sudah diproses.",
+            "UPGRADE_TX_INVALID_STATE",
+        )
+    })?;
+
+    let ref_code: String = row.try_get("reference_code")?;
+    let total: i64 = row.try_get("total_amount_minor")?;
+
+    let _ = enqueue_job_pool(
+        &state.pool,
+        "billing",
+        "subscription.upgrade_confirmed",
+        Some(ctx.tenant_id),
+        json!({ "upgrade_id": id, "reference_code": ref_code, "total_amount_minor": total }),
+    )
+    .await;
+
+    let updated = sqlx::query(
+        r#"
+        SELECT u.*, t.name AS tenant_name, p.name AS plan_name, p.code AS plan_code
+        FROM subscription_upgrade_transactions u
+        LEFT JOIN tenants t ON t.id = u.tenant_id
+        LEFT JOIN subscription_plans p ON p.id = u.target_plan_id
+        WHERE u.id = $1
+        LIMIT 1
+        "#,
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(ApiResponse::ok(
+        format_upgrade_tx_row(&updated),
+        Some("Konfirmasi pembayaran dicatat. Menunggu verifikasi mutasi Admin."),
+    ))
+}
+
+pub async fn list_platform_subscription_upgrades(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+    Query(query): Query<UpgradeListQuery>,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let status_filter = query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all");
+
+    let rows = sqlx::query(
+        r#"
+        SELECT u.*, t.name AS tenant_name, p.name AS plan_name, p.code AS plan_code
+        FROM subscription_upgrade_transactions u
+        LEFT JOIN tenants t ON t.id = u.tenant_id
+        LEFT JOIN subscription_plans p ON p.id = u.target_plan_id
+        WHERE ($1::text IS NULL OR u.status = $1::text)
+        ORDER BY u.created_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(status_filter)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let summary_row = sqlx::query(
+        r#"
+        SELECT
+            COUNT(*)::BIGINT AS total,
+            COUNT(*) FILTER (WHERE status = 'pending_payment')::BIGINT AS pending_payment,
+            COUNT(*) FILTER (WHERE status = 'user_confirmed')::BIGINT AS user_confirmed,
+            COUNT(*) FILTER (WHERE status = 'paid_unreconciled')::BIGINT AS paid_unreconciled,
+            COUNT(*) FILTER (WHERE status = 'verified_paid')::BIGINT AS verified_paid,
+            COUNT(*) FILTER (WHERE status = 'rejected')::BIGINT AS rejected,
+            COUNT(*) FILTER (WHERE status = 'expired')::BIGINT AS expired
+        FROM subscription_upgrade_transactions
+        "#,
+    )
+    .fetch_one(&state.pool)
+    .await?;
+
+    let items: Vec<Value> = rows.iter().map(format_upgrade_tx_row).collect();
+    Ok(ApiResponse::ok(
+        json!({
+            "summary": {
+                "total": summary_row.try_get::<i64, _>("total").unwrap_or(0),
+                "pending_payment": summary_row.try_get::<i64, _>("pending_payment").unwrap_or(0),
+                "user_confirmed": summary_row.try_get::<i64, _>("user_confirmed").unwrap_or(0),
+                "paid_unreconciled": summary_row.try_get::<i64, _>("paid_unreconciled").unwrap_or(0),
+                "verified_paid": summary_row.try_get::<i64, _>("verified_paid").unwrap_or(0),
+                "rejected": summary_row.try_get::<i64, _>("rejected").unwrap_or(0),
+                "expired": summary_row.try_get::<i64, _>("expired").unwrap_or(0),
+            },
+            "items": items,
+        }),
+        None,
+    ))
+}
+
+pub async fn verify_platform_subscription_upgrade(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<VerifyUpgradeRequest>,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let action = payload.action.trim().to_lowercase();
+    if !["approve", "mark_unreconciled", "reject"].contains(&action.as_str()) {
+        return Err(AppError::validation_field(
+            "action",
+            "action harus berupa approve, mark_unreconciled, atau reject.",
+        ));
+    }
+
+    let mut tx = begin_platform_tx(&state.pool).await?;
+    let existing = sqlx::query(
+        r#"
+        SELECT u.id, u.tenant_id, u.target_plan_id, u.reference_code, u.total_amount_minor,
+               p.name AS plan_name, p.billing_interval
+        FROM subscription_upgrade_transactions u
+        INNER JOIN subscription_plans p ON p.id = u.target_plan_id
+        WHERE u.id = $1
+        FOR UPDATE
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Transaksi upgrade tidak ditemukan.", "UPGRADE_NOT_FOUND"))?;
+
+    let tenant_id: Uuid = existing.try_get("tenant_id")?;
+    let plan_id: Uuid = existing.try_get("target_plan_id")?;
+    let ref_code: String = existing.try_get("reference_code")?;
+    let plan_name: String = existing.try_get("plan_name")?;
+    let interval: String = existing.try_get("billing_interval")?;
+
+    let new_status = match action.as_str() {
+        "approve" => "verified_paid",
+        "mark_unreconciled" => "paid_unreconciled",
+        _ => "rejected",
+    };
+
+    sqlx::query(
+        r#"
+        UPDATE subscription_upgrade_transactions
+        SET status = $1,
+            admin_notes = COALESCE($2, admin_notes),
+            verified_by = $3,
+            verified_at = CASE WHEN $1 = 'verified_paid' THEN NOW() ELSE verified_at END,
+            updated_at = NOW()
+        WHERE id = $4
+        "#,
+    )
+    .bind(new_status)
+    .bind(payload.admin_notes.as_deref())
+    .bind(auth.user_id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+
+    if action == "approve" {
+        let prev_sub: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT id, plan_id FROM subscriptions WHERE tenant_id = $1 AND status IN ('active', 'trialing') ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((prev_id, _)) = prev_sub {
+            sqlx::query("UPDATE subscriptions SET status = 'expired', ended_at = NOW(), updated_at = NOW() WHERE id = $1")
+                .bind(prev_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        let now = Utc::now();
+        let period_end = if interval == "yearly" {
+            now + Duration::days(365)
+        } else {
+            now + Duration::days(30)
+        };
+        let sub_id = Uuid::now_v7();
+
+        sqlx::query(
+            r#"
+            INSERT INTO subscriptions (
+                id, tenant_id, plan_id, status, starts_at, current_period_start,
+                current_period_end, billing_provider, metadata, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, 'active', $4, $4, $5, 'qris_dinamis', $6, NOW(), NOW())
+            "#,
+        )
+        .bind(sub_id)
+        .bind(tenant_id)
+        .bind(plan_id)
+        .bind(now)
+        .bind(period_end)
+        .bind(json!({ "upgrade_reference": ref_code, "verified_by": auth.user_id }))
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO subscription_events (
+                id, tenant_id, subscription_id, event_type, user_id,
+                from_plan_id, to_plan_id, payload, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, 'upgrade_qris_verified', $4, $5, $6, $7, NOW(), NOW())
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(tenant_id)
+        .bind(sub_id)
+        .bind(auth.user_id)
+        .bind(prev_sub.map(|(_, p)| p))
+        .bind(plan_id)
+        .bind(json!({ "reference_code": ref_code }))
+        .execute(&mut *tx)
+        .await?;
+
+        write_audit_log(
+            &mut tx,
+            Some(tenant_id),
+            Some(auth.user_id),
+            "platform.subscription_upgrade.verified",
+            "subscription_upgrade_transaction",
+            Some(id),
+            None,
+            Some(json!({ "reference_code": ref_code, "plan_name": plan_name })),
+            None,
+            None,
+            None,
+        )
+        .await?;
+    }
+
+    tx.commit().await?;
+
+    let updated = sqlx::query(
+        r#"
+        SELECT u.*, t.name AS tenant_name, p.name AS plan_name, p.code AS plan_code
+        FROM subscription_upgrade_transactions u
+        LEFT JOIN tenants t ON t.id = u.tenant_id
+        LEFT JOIN subscription_plans p ON p.id = u.target_plan_id
+        WHERE u.id = $1
+        LIMIT 1
+        "#,
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    Ok(ApiResponse::ok(
+        format_upgrade_tx_row(&updated),
+        Some(match action.as_str() {
+            "approve" => "Pembayaran QRIS terverifikasi dan paket langganan berhasil diaktifkan.",
+            "mark_unreconciled" => "Ditandai Terbayar (Belum Sinkron) untuk tindak lanjut admin.",
+            _ => "Transaksi upgrade QRIS ditolak.",
+        }),
+    ))
+}
+
+pub async fn list_platform_queues(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let stats_rows = sqlx::query(
+        r#"
+        SELECT queue,
+               COUNT(*) FILTER (WHERE status = 'pending')::BIGINT AS pending,
+               COUNT(*) FILTER (WHERE status = 'processing')::BIGINT AS processing,
+               COUNT(*) FILTER (WHERE status = 'completed')::BIGINT AS completed,
+               COUNT(*) FILTER (WHERE status = 'failed')::BIGINT AS failed
+        FROM background_jobs
+        GROUP BY queue
+        ORDER BY queue ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let recent_rows = sqlx::query(
+        r#"
+        SELECT id, queue, job_type, tenant_id, status, attempts, last_error, created_at, completed_at
+        FROM background_jobs
+        ORDER BY created_at DESC
+        LIMIT 25
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let queues: Vec<Value> = stats_rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "queue": r.try_get::<String, _>("queue").unwrap_or_default(),
+                "pending": r.try_get::<i64, _>("pending").unwrap_or(0),
+                "processing": r.try_get::<i64, _>("processing").unwrap_or(0),
+                "completed": r.try_get::<i64, _>("completed").unwrap_or(0),
+                "failed": r.try_get::<i64, _>("failed").unwrap_or(0),
+            })
+        })
+        .collect();
+
+    let recent: Vec<Value> = recent_rows
+        .into_iter()
+        .map(|r| {
+            let created: Option<DateTime<Utc>> = r.try_get("created_at").ok();
+            let completed: Option<DateTime<Utc>> = r.try_get("completed_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "queue": r.try_get::<String, _>("queue").ok(),
+                "job_type": r.try_get::<String, _>("job_type").ok(),
+                "tenant_id": r.try_get::<Option<Uuid>, _>("tenant_id").ok().flatten(),
+                "status": r.try_get::<String, _>("status").ok(),
+                "attempts": r.try_get::<i32, _>("attempts").unwrap_or(0),
+                "last_error": r.try_get::<Option<String>, _>("last_error").ok().flatten(),
+                "created_at": created.map(|d| d.to_rfc3339()),
+                "completed_at": completed.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(
+        json!({
+            "queues": queues,
+            "recent_jobs": recent,
+        }),
+        None,
+    ))
 }

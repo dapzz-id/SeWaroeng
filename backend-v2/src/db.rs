@@ -107,6 +107,60 @@ pub async fn ensure_v2_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         "#,
         "CREATE INDEX IF NOT EXISTS idx_membership_divisions_div ON membership_divisions(division_id)",
         "ALTER TABLE user_tenant_memberships ADD COLUMN IF NOT EXISTS custom_permissions JSONB NULL",
+        "ALTER TABLE sales ADD COLUMN IF NOT EXISTS queue_number VARCHAR(20) NULL",
+        r#"
+        CREATE TABLE IF NOT EXISTS background_jobs (
+            id UUID PRIMARY KEY,
+            queue VARCHAR(50) NOT NULL DEFAULT 'default',
+            job_type VARCHAR(100) NOT NULL,
+            tenant_id UUID NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+            status VARCHAR(20) NOT NULL DEFAULT 'pending',
+            attempts INT NOT NULL DEFAULT 0,
+            max_attempts INT NOT NULL DEFAULT 3,
+            last_error TEXT NULL,
+            run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            locked_at TIMESTAMPTZ NULL,
+            completed_at TIMESTAMPTZ NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS idx_background_jobs_pending ON background_jobs(status, queue, run_at)",
+        r#"
+        CREATE TABLE IF NOT EXISTS platform_settings (
+            key VARCHAR(100) PRIMARY KEY,
+            value JSONB NOT NULL DEFAULT '{}'::jsonb,
+            updated_by UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        "#,
+        r#"
+        CREATE TABLE IF NOT EXISTS subscription_upgrade_transactions (
+            id UUID PRIMARY KEY,
+            reference_code VARCHAR(50) NOT NULL UNIQUE,
+            tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            requested_by_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            target_plan_id UUID NOT NULL REFERENCES subscription_plans(id) ON DELETE RESTRICT,
+            base_amount_minor BIGINT NOT NULL,
+            unique_code INT NOT NULL,
+            total_amount_minor BIGINT NOT NULL,
+            static_qris_snapshot TEXT NOT NULL,
+            dynamic_qris_payload TEXT NOT NULL,
+            qr_png_base64 TEXT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'pending_payment',
+            sender_name VARCHAR(120) NULL,
+            payment_proof_note TEXT NULL,
+            user_confirmed_at TIMESTAMPTZ NULL,
+            verified_by UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+            verified_at TIMESTAMPTZ NULL,
+            admin_notes TEXT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS idx_sub_upgrade_tx_tenant ON subscription_upgrade_transactions(tenant_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_sub_upgrade_tx_status ON subscription_upgrade_transactions(status, created_at DESC)",
         "DROP POLICY IF EXISTS outlets_tenant_isolation_policy ON outlets",
         r#"
         CREATE POLICY outlets_tenant_isolation_policy ON outlets

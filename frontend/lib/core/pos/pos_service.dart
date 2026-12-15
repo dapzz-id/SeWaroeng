@@ -224,6 +224,33 @@ class PosService extends ChangeNotifier {
   }
 
   // -------------------------------------------------------------
+  // REALTIME STOCK HELPERS
+  // -------------------------------------------------------------
+
+  int cartQtyForVariant(String variantId) {
+    return _cartItems
+        .where((item) => item.variant.id == variantId)
+        .fold<int>(0, (sum, item) => sum + item.quantity);
+  }
+
+  /// Remaining stock after subtracting qty currently sitting in the active cart.
+  double? remainingStockForVariant(PosCatalogVariant variant) {
+    if (!variant.trackInventory || variant.stockAvailable == null) {
+      return null;
+    }
+    return variant.stockAvailable! - cartQtyForVariant(variant.id);
+  }
+
+  bool canAddVariantQuantity(PosCatalogVariant variant, int qtyToAdd) {
+    if (!variant.trackInventory || variant.allowNegativeStock) {
+      return true;
+    }
+    final rem = remainingStockForVariant(variant);
+    if (rem == null) return true;
+    return (rem - qtyToAdd) >= -0.0001;
+  }
+
+  // -------------------------------------------------------------
   // CART MANAGEMENT
   // -------------------------------------------------------------
 
@@ -234,6 +261,14 @@ class PosService extends ChangeNotifier {
     List<PosCatalogModifier>? modifiers,
     String? notes,
   }) {
+    if (!canAddVariantQuantity(variant, quantity)) {
+      final rem = remainingStockForVariant(variant) ?? 0;
+      _errorMessage =
+          'Stok "${product.name}" tidak mencukupi (tersisa ${rem < 0 ? 0 : rem.toStringAsFixed(rem % 1 == 0 ? 0 : 1)} ${variant.stockUnit}).';
+      notifyListeners();
+      return;
+    }
+    _errorMessage = null;
     // Check if identical item already exists in cart (same variant + same modifiers + same notes)
     final existingIndex = _cartItems.indexWhere((item) {
       if (item.variant.id != variant.id) return false;
@@ -267,7 +302,17 @@ class PosService extends ChangeNotifier {
       if (newQty <= 0) {
         _cartItems.removeAt(index);
       } else {
-        _cartItems[index].quantity = newQty;
+        final existing = _cartItems[index];
+        final delta = newQty - existing.quantity;
+        if (delta > 0 && !canAddVariantQuantity(existing.variant, delta)) {
+          final rem = remainingStockForVariant(existing.variant) ?? 0;
+          _errorMessage =
+              'Stok "${existing.product.name}" tidak mencukupi (tersisa ${rem < 0 ? 0 : rem.toStringAsFixed(rem % 1 == 0 ? 0 : 1)} ${existing.variant.stockUnit}).';
+          notifyListeners();
+          return;
+        }
+        _errorMessage = null;
+        existing.quantity = newQty;
       }
       notifyListeners();
     }

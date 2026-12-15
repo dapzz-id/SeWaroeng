@@ -7,6 +7,7 @@ pub struct AppConfig {
     pub database_url: String,
     pub db_max_connections: u32,
     pub cors_allowed_origins: Vec<String>,
+    pub qris_service_url: String,
 }
 
 impl AppConfig {
@@ -35,12 +36,18 @@ impl AppConfig {
             .filter(|s| !s.is_empty())
             .collect();
 
+        let qris_service_url = env::var("QRIS_SERVICE_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8091".to_string())
+            .trim_end_matches('/')
+            .to_string();
+
         Ok(Self {
             host,
             port,
             database_url,
             db_max_connections,
             cors_allowed_origins,
+            qris_service_url,
         })
     }
 }

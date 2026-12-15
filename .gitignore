@@ -27,3 +27,6 @@ backend-v2/.env
 # Flutter build artifacts
 frontend/android/build/
 frontend/android/.gradle/
+
+# Node.js QRIS microservice dependencies
+qris-service/node_modules/

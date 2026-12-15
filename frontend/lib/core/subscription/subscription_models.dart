@@ -169,3 +169,101 @@ class SubscriptionEntitlements {
     );
   }
 }
+
+class SubscriptionUpgradeTransaction {
+  final String id;
+  final String referenceCode;
+  final String tenantId;
+  final String? tenantName;
+  final String targetPlanId;
+  final String planName;
+  final String planCode;
+  final int baseAmountMinor;
+  final int uniqueCode;
+  final int totalAmountMinor;
+  final String dynamicQrisPayload;
+  final String? qrPngBase64;
+  final String status;
+  final String? senderName;
+  final String? paymentProofNote;
+  final DateTime? userConfirmedAt;
+  final DateTime? verifiedAt;
+  final String? adminNotes;
+  final DateTime? expiresAt;
+  final DateTime? createdAt;
+
+  const SubscriptionUpgradeTransaction({
+    required this.id,
+    required this.referenceCode,
+    required this.tenantId,
+    this.tenantName,
+    required this.targetPlanId,
+    required this.planName,
+    required this.planCode,
+    required this.baseAmountMinor,
+    required this.uniqueCode,
+    required this.totalAmountMinor,
+    required this.dynamicQrisPayload,
+    this.qrPngBase64,
+    required this.status,
+    this.senderName,
+    this.paymentProofNote,
+    this.userConfirmedAt,
+    this.verifiedAt,
+    this.adminNotes,
+    this.expiresAt,
+    this.createdAt,
+  });
+
+  bool get isPendingPayment => status == 'pending_payment';
+  bool get isUserConfirmed => status == 'user_confirmed';
+  bool get isUnreconciled => status == 'paid_unreconciled';
+  bool get isVerifiedPaid => status == 'verified_paid';
+
+  String get statusLabel {
+    switch (status) {
+      case 'pending_payment':
+        return 'Menunggu Pembayaran QRIS';
+      case 'user_confirmed':
+        return 'Sudah Dibayar (Antre Cek Admin)';
+      case 'paid_unreconciled':
+        return 'Terbayar (Belum Sinkron / Mutasi Non-Realtime)';
+      case 'verified_paid':
+        return 'Terverifikasi & Paket Aktif';
+      case 'rejected':
+        return 'Ditolak / Tidak Cocok';
+      case 'expired':
+        return 'Kedaluwarsa';
+      default:
+        return status;
+    }
+  }
+
+  factory SubscriptionUpgradeTransaction.fromJson(Map<String, dynamic> json) {
+    DateTime? parseDt(dynamic v) =>
+        v is String && v.isNotEmpty ? DateTime.tryParse(v) : null;
+
+    return SubscriptionUpgradeTransaction(
+      id: json['id'] as String? ?? '',
+      referenceCode: json['reference_code'] as String? ?? '',
+      tenantId: json['tenant_id'] as String? ?? '',
+      tenantName: json['tenant_name'] as String?,
+      targetPlanId: json['target_plan_id'] as String? ?? '',
+      planName: json['plan_name'] as String? ?? '',
+      planCode: json['plan_code'] as String? ?? '',
+      baseAmountMinor: (json['base_amount_minor'] as num?)?.toInt() ?? 0,
+      uniqueCode: (json['unique_code'] as num?)?.toInt() ?? 0,
+      totalAmountMinor: (json['total_amount_minor'] as num?)?.toInt() ?? 0,
+      dynamicQrisPayload: json['dynamic_qris_payload'] as String? ?? '',
+      qrPngBase64: json['qr_png_base64'] as String?,
+      status: json['status'] as String? ?? 'pending_payment',
+      senderName: json['sender_name'] as String?,
+      paymentProofNote: json['payment_proof_note'] as String?,
+      userConfirmedAt: parseDt(json['user_confirmed_at']),
+      verifiedAt: parseDt(json['verified_at']),
+      adminNotes: json['admin_notes'] as String?,
+      expiresAt: parseDt(json['expires_at']),
+      createdAt: parseDt(json['created_at']),
+    );
+  }
+}

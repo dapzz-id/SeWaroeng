@@ -46,14 +46,13 @@ class PosCheckoutSheet extends StatefulWidget {
 class _PosCheckoutSheetState extends State<PosCheckoutSheet> {
   static const _methods = [
     ('cash', 'Tunai', Icons.payments_outlined),
-    ('qris', 'QRIS', Icons.qr_code_2),
-    ('card', 'Kartu EDC', Icons.credit_card),
-    ('bank_transfer', 'Transfer VA', Icons.account_balance),
-    ('e_wallet', 'E-Wallet', Icons.account_balance_wallet_outlined),
+    ('qris', 'QRIS Toko (Kasir)', Icons.qr_code_2),
+    ('card', 'Kartu / EDC', Icons.credit_card),
+    ('bank_transfer', 'Transfer Bank', Icons.account_balance),
   ];
 
   String _selectedMethod = 'cash';
-  String _selectedProvider = '';
+  final String _selectedProvider = 'manual';
   bool _isSplitMode = false;
   bool _isSubmitting = false;
 
@@ -205,14 +204,11 @@ class _PosCheckoutSheetState extends State<PosCheckoutSheet> {
         };
       }
 
-      final provider =
-          _selectedProvider.isNotEmpty ? _selectedProvider : (_selectedMethod == 'cash' ? 'manual' : null);
-
       final record = await widget.paymentService.createAndProcessPayment(
         saleId: sale.id,
         amountMinor: targetAmount,
         method: _selectedMethod,
-        provider: provider,
+        provider: _selectedProvider,
         metadata: metadata,
       );
 
@@ -623,19 +619,25 @@ class _PosCheckoutSheetState extends State<PosCheckoutSheet> {
           ),
         ] else ...[
           const SizedBox(height: 16),
-          DropdownButtonFormField<String>(
-            initialValue: _selectedProvider,
-            dropdownColor: AppColors.surface,
-            decoration: const InputDecoration(
-              labelText: 'Gateway / Provider Pembayaran',
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.sky.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.sky.withValues(alpha: 0.25)),
             ),
-            items: const [
-              DropdownMenuItem(value: '', child: Text('Otomatis (Default Outlet)')),
-              DropdownMenuItem(value: 'midtrans', child: Text('Midtrans')),
-              DropdownMenuItem(value: 'duitku', child: Text('Duitku')),
-              DropdownMenuItem(value: 'manual', child: Text('Manual / EDC Eksternal')),
-            ],
-            onChanged: (v) => setState(() => _selectedProvider = v ?? ''),
+            child: const Row(
+              children: [
+                Icon(Icons.verified_user_outlined, size: 18, color: AppColors.skyDark),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Pembayaran POS dicatat langsung secara manual oleh kasir (tanpa integrasi gateway B2B/B2C).',
+                    style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
         if (_localError != null) ...[
@@ -850,6 +852,13 @@ class _PosCheckoutSheetState extends State<PosCheckoutSheet> {
                   color: AppColors.emerald,
                 ),
               ),
+              if (sale.queueNumber != null && sale.queueNumber!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                AppStatusBadge(
+                  label: 'Antrean Dapur / Kasir: ${sale.queueNumber}',
+                  color: AppColors.skyDark,
+                ),
+              ],
               if (_lastCashChangeMinor > 0) ...[
                 const SizedBox(height: 8),
                 AppStatusBadge(

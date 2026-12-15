@@ -1,0 +1,17 @@
+[Unit]
+Description=SeWaroeng QRIS Static-to-Dynamic Microservice (Node.js LTS)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/sewaroeng/qris-service
+Environment=HOST=127.0.0.1
+Environment=PORT=8091
+ExecStart=/usr/bin/node /var/www/sewaroeng/qris-service/src/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

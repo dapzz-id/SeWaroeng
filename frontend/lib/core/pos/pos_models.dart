@@ -112,15 +112,37 @@ class PosCatalogVariant {
   final String name;
   final String sku;
   final PosCatalogPrice? resolvedPrice;
+  final bool trackInventory;
+  final double? stockAvailable;
+  final double? stockReorderLevel;
+  final String stockUnit;
+  final bool allowNegativeStock;
 
   const PosCatalogVariant({
     required this.id,
     required this.name,
     required this.sku,
     this.resolvedPrice,
+    this.trackInventory = false,
+    this.stockAvailable,
+    this.stockReorderLevel,
+    this.stockUnit = 'pcs',
+    this.allowNegativeStock = true,
   });
 
   bool get hasPrice => resolvedPrice != null && resolvedPrice!.amount > 0;
+
+  bool get isOutOfStock =>
+      trackInventory &&
+      !allowNegativeStock &&
+      (stockAvailable ?? 0) <= 0.0001;
+
+  bool get isLowStock =>
+      trackInventory &&
+      stockAvailable != null &&
+      stockReorderLevel != null &&
+      stockAvailable! > 0 &&
+      stockAvailable! <= stockReorderLevel!;
 
   factory PosCatalogVariant.fromJson(Map<String, dynamic> json) {
     final vid = json['id'] as String? ?? '';
@@ -140,11 +162,22 @@ class PosCatalogVariant {
       }
     }
 
+    double? parseNum(dynamic val) {
+      if (val is num) return val.toDouble();
+      if (val is String) return double.tryParse(val);
+      return null;
+    }
+
     return PosCatalogVariant(
       id: vid,
       name: json['name'] as String? ?? '',
       sku: (json['sku'] as String?) ?? '',
       resolvedPrice: priceObj,
+      trackInventory: json['track_inventory'] as bool? ?? false,
+      stockAvailable: parseNum(json['stock_available']),
+      stockReorderLevel: parseNum(json['stock_reorder_level']),
+      stockUnit: (json['stock_unit'] as String?) ?? 'pcs',
+      allowNegativeStock: json['allow_negative_stock'] as bool? ?? true,
     );
   }
 }
@@ -353,6 +386,7 @@ class PosSale {
   final String tenantId;
   final String outletId;
   final String referenceNumber;
+  final String? queueNumber;
   final String status;
   final DateTime? openedAt;
   final DateTime? finalizedAt;
@@ -376,6 +410,7 @@ class PosSale {
     required this.tenantId,
     required this.outletId,
     required this.referenceNumber,
+    this.queueNumber,
     required this.status,
     this.openedAt,
     this.finalizedAt,
@@ -408,6 +443,7 @@ class PosSale {
       tenantId: (json['tenant_id'] as String?) ?? '',
       outletId: (json['outlet_id'] as String?) ?? '',
       referenceNumber: (json['reference_number'] as String?) ?? '',
+      queueNumber: json['queue_number'] as String?,
       status: (json['status'] as String?) ?? 'open',
       openedAt: json['opened_at'] != null ? DateTime.tryParse(json['opened_at'] as String) : null,
       finalizedAt: json['finalized_at'] != null ? DateTime.tryParse(json['finalized_at'] as String) : null,

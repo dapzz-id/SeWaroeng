@@ -3,6 +3,7 @@ use crate::{
     error::AppError,
     handlers::inventory::apply_inventory_delta,
     middleware_auth::{AuthUserContext, TenantContext},
+    queue::enqueue_job_tx,
     response::ApiResponse,
     AppState,
 };
@@ -135,6 +136,30 @@ pub async fn pos_catalog(
     .fetch_all(&mut *tx)
     .await?;
 
+    let pos_loc_id: Option<Uuid> = if let Some(oid) = query.outlet_id {
+        sqlx::query_scalar(
+            r#"
+            SELECT COALESCE(
+                (SELECT default_pos_location_id FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1),
+                (SELECT id FROM inventory_locations WHERE tenant_id = $1 AND outlet_id = $2 AND is_active = true ORDER BY created_at ASC LIMIT 1),
+                (SELECT id FROM inventory_locations WHERE tenant_id = $1 AND is_active = true ORDER BY created_at ASC LIMIT 1)
+            )
+            "#,
+        )
+        .bind(ctx.tenant_id)
+        .bind(oid)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten()
+    } else {
+        sqlx::query_scalar(
+            "SELECT id FROM inventory_locations WHERE tenant_id = $1 AND is_active = true ORDER BY created_at ASC LIMIT 1",
+        )
+        .bind(ctx.tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?
+    };
+
     let mut products = Vec::with_capacity(prod_rows.len());
     for pr in prod_rows {
         let pid: Uuid = pr.try_get("id")?;
@@ -150,8 +175,34 @@ pub async fn pos_catalog(
                     WHERE pr.tenant_id = $1 AND pr.variant_id = v.id AND pr.is_active = true
                       AND ($2::uuid IS NULL OR pr.outlet_id = $2::uuid OR pr.outlet_id IS NULL)
                     ORDER BY CASE WHEN pr.outlet_id = $2::uuid THEN 0 ELSE 1 END, pr.effective_from DESC
-                    LIMIT 1), NULL) AS price_id
+                    LIMIT 1), NULL) AS price_id,
+                   ii.id AS inventory_item_id,
+                   COALESCE(ii.base_unit, 'pcs') AS stock_unit,
+                   COALESCE(ii.allow_negative_stock, false) AS allow_negative_stock,
+                   COALESCE(
+                       CASE WHEN $4::uuid IS NOT NULL THEN
+                           (SELECT (il.on_hand - il.reserved)::FLOAT8
+                            FROM inventory_item_locations il
+                            WHERE il.tenant_id = $1 AND il.inventory_item_id = ii.id AND il.location_id = $4::uuid
+                            LIMIT 1)
+                       ELSE
+                           (SELECT SUM(il.on_hand - il.reserved)::FLOAT8
+                            FROM inventory_item_locations il
+                            WHERE il.tenant_id = $1 AND il.inventory_item_id = ii.id)
+                       END,
+                       0.0
+                   ) AS stock_available,
+                   COALESCE(
+                       CASE WHEN $4::uuid IS NOT NULL THEN
+                           (SELECT il.reorder_level::FLOAT8
+                            FROM inventory_item_locations il
+                            WHERE il.tenant_id = $1 AND il.inventory_item_id = ii.id AND il.location_id = $4::uuid
+                            LIMIT 1)
+                       ELSE 0.0 END,
+                       0.0
+                   ) AS stock_reorder_level
             FROM product_variants v
+            LEFT JOIN inventory_items ii ON ii.tenant_id = v.tenant_id AND ii.product_variant_id = v.id AND ii.status = 'active'
             WHERE v.tenant_id = $1 AND v.product_id = $3 AND v.status = 'active'
             ORDER BY v.sort_order ASC, v.name ASC
             "#,
@@ -159,6 +210,7 @@ pub async fn pos_catalog(
         .bind(ctx.tenant_id)
         .bind(query.outlet_id)
         .bind(pid)
+        .bind(pos_loc_id)
         .fetch_all(&mut *tx)
         .await?;
 
@@ -168,6 +220,11 @@ pub async fn pos_catalog(
                 let vid = vr.try_get::<Uuid, _>("id").unwrap_or_default();
                 let price: i64 = vr.try_get("unit_price_minor").unwrap_or(0);
                 let price_id = vr.try_get::<Option<Uuid>, _>("price_id").ok().flatten();
+                let inv_id = vr.try_get::<Option<Uuid>, _>("inventory_item_id").ok().flatten();
+                let stock_avail = vr.try_get::<f64, _>("stock_available").unwrap_or(0.0);
+                let stock_reorder = vr.try_get::<f64, _>("stock_reorder_level").unwrap_or(0.0);
+                let stock_unit = vr.try_get::<String, _>("stock_unit").unwrap_or_else(|_| "pcs".to_string());
+                let allow_neg = vr.try_get::<bool, _>("allow_negative_stock").unwrap_or(false);
                 let resolved_price = if price_id.is_some() || price > 0 {
                     json!({
                         "price_id": price_id.unwrap_or(vid),
@@ -186,6 +243,11 @@ pub async fn pos_catalog(
                     "price": price,
                     "price_id": price_id,
                     "resolved_price": resolved_price,
+                    "track_inventory": inv_id.is_some(),
+                    "stock_available": stock_avail,
+                    "stock_reorder_level": stock_reorder,
+                    "stock_unit": stock_unit,
+                    "allow_negative_stock": allow_neg,
                 })
             })
             .collect();
@@ -269,7 +331,7 @@ async fn load_formatted_sale(
 ) -> Result<Value, AppError> {
     let s = sqlx::query(
         r#"
-        SELECT s.id, s.tenant_id, s.outlet_id, s.reference_number, s.status,
+        SELECT s.id, s.tenant_id, s.outlet_id, s.reference_number, s.queue_number, s.status,
                s.opened_at, s.finalized_at, s.cancelled_at, s.cashier_user_id, s.customer_id,
                s.subtotal_minor, s.discount_minor, s.tax_minor, s.total_minor, s.notes,
                s.created_at, s.updated_at,
@@ -375,6 +437,7 @@ async fn load_formatted_sale(
         "tenant_id": tenant_id,
         "outlet_id": s.try_get::<Uuid, _>("outlet_id")?,
         "reference_number": s.try_get::<String, _>("reference_number")?,
+        "queue_number": s.try_get::<Option<String>, _>("queue_number").ok().flatten(),
         "status": s.try_get::<String, _>("status")?,
         "opened_at": opened.map(|d| d.to_rfc3339()),
         "finalized_at": finalized.map(|d| d.to_rfc3339()),
@@ -972,13 +1035,23 @@ pub async fn finalize_sale(
         }
     }
 
+    let daily_seq: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) + 1 FROM sales WHERE tenant_id = $1 AND outlet_id = $2 AND status = 'finalized' AND finalized_at::date = CURRENT_DATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(outlet_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let queue_number = format!("A-{:03}", daily_seq);
+
     sqlx::query(
-        "UPDATE sales SET status = 'finalized', customer_id = $1, discount_minor = $2, tax_minor = $3, total_minor = $4, finalized_at = NOW(), updated_at = NOW() WHERE id = $5",
+        "UPDATE sales SET status = 'finalized', customer_id = $1, discount_minor = $2, tax_minor = $3, total_minor = $4, queue_number = $5, finalized_at = NOW(), updated_at = NOW() WHERE id = $6",
     )
     .bind(customer_id)
     .bind(discount_minor)
     .bind(tax_minor)
     .bind(total_minor)
+    .bind(&queue_number)
     .bind(sale_id)
     .execute(&mut *tx)
     .await?;
@@ -1152,12 +1225,27 @@ pub async fn finalize_sale(
         "sale",
         Some(sale_id),
         None,
-        Some(json!({ "reference_number": ref_num, "total_minor": total_minor })),
+        Some(json!({ "reference_number": ref_num, "queue_number": queue_number, "total_minor": total_minor })),
         auth.request_id.as_deref(),
         auth.client_ip.as_deref(),
         auth.user_agent.as_deref(),
     )
     .await?;
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "pos",
+        "pos.post_checkout",
+        Some(ctx.tenant_id),
+        json!({
+            "sale_id": sale_id,
+            "outlet_id": outlet_id,
+            "reference_number": ref_num,
+            "queue_number": queue_number,
+            "total_minor": total_minor,
+        }),
+    )
+    .await;
 
     let data = load_formatted_sale(&mut tx, ctx.tenant_id, sale_id).await?;
     tx.commit().await?;

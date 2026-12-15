@@ -1,0 +1,17 @@
+{
+  "name": "sewaroeng-qris-service",
+  "version": "1.0.0",
+  "description": "QRIS Static-to-Dynamic EMVCo microservice (adapted from verssache/QRIS-Dinamis) for SeWaroeng subscription upgrades",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

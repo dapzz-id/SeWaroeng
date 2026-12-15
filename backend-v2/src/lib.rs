@@ -4,6 +4,7 @@ pub mod error;
 pub mod handlers;
 pub mod idempotency;
 pub mod middleware_auth;
+pub mod queue;
 pub mod response;
 pub mod security;
 
@@ -859,10 +860,40 @@ pub fn build_router(state: AppState) -> Router {
             "/platform/tenants/{tenant_id}/subscription/assign",
             post(handlers::platform::assign_plan),
         )
-        // Tenant Subscription Self-Service
+        .route(
+            "/platform/qris-settings",
+            get(handlers::platform::get_qris_settings)
+                .put(handlers::platform::update_qris_settings),
+        )
+        .route(
+            "/platform/subscription-upgrades",
+            get(handlers::platform::list_platform_subscription_upgrades),
+        )
+        .route(
+            "/platform/subscription-upgrades/{id}/verify",
+            post(handlers::platform::verify_platform_subscription_upgrade),
+        )
+        .route(
+            "/platform/queues",
+            get(handlers::platform::list_platform_queues),
+        )
+        // Tenant Subscription Self-Service & QRIS Dinamis Upgrades
         .route(
             "/subscription",
             get(handlers::platform::tenant_subscription_show),
+        )
+        .route(
+            "/subscription/plans",
+            get(handlers::platform::tenant_list_subscription_plans),
+        )
+        .route(
+            "/subscription/upgrades",
+            get(handlers::platform::tenant_list_subscription_upgrades)
+                .post(handlers::platform::tenant_create_subscription_upgrade),
+        )
+        .route(
+            "/subscription/upgrades/{id}/confirm",
+            post(handlers::platform::tenant_confirm_subscription_upgrade),
         )
         .route(
             "/subscription/usage",
@@ -980,6 +1011,7 @@ mod tests {
             database_url: "postgres://postgres:postgres@127.0.0.1:5432/sewaroeng".to_string(),
             db_max_connections: 2,
             cors_allowed_origins: vec!["https://sewaroeng.neuracakrawira.asia".to_string()],
+            qris_service_url: "http://127.0.0.1:8091".to_string(),
         };
         let state = AppState::new(pool, config);
         let _router = build_router(state);
