@@ -305,6 +305,10 @@ class TenantSelectionScreen extends StatelessWidget {
                                 key: Key('tenant_card_${b.id}'),
                                 hoverColor: AppColors.surfaceHover,
                                 onTap: () async {
+                                  if (!b.isApprovedActive) {
+                                    await _showVerificationStatusDialog(context, b);
+                                    return;
+                                  }
                                   await tenantService.setActiveTenant(b);
                                   onTenantSelected?.call(b);
                                 },
@@ -347,7 +351,17 @@ class TenantSelectionScreen extends StatelessWidget {
                                           ],
                                         ),
                                       ),
-                                      if (isActive)
+                                      if (b.isPendingVerification)
+                                        const AppStatusBadge(
+                                          label: 'Menunggu Verifikasi Admin',
+                                          color: AppColors.amber,
+                                        )
+                                      else if (b.isVerificationRejected)
+                                        const AppStatusBadge(
+                                          label: 'Ditolak / Perlu Perbaikan',
+                                          color: AppColors.rose,
+                                        )
+                                      else if (isActive)
                                         const AppStatusBadge(
                                           label: 'Aktif',
                                           color: AppColors.primary,
@@ -373,6 +387,76 @@ class TenantSelectionScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _showVerificationStatusDialog(
+    BuildContext context,
+    TenantModel tenant,
+  ) async {
+    final ver = tenant.verification;
+    final isRejected = tenant.isVerificationRejected;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              isRejected ? Icons.error_outline : Icons.verified_user_outlined,
+              color: isRejected ? AppColors.rose : AppColors.amber,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isRejected
+                    ? 'Pengajuan Verifikasi Ditolak'
+                    : 'Menunggu Verifikasi Admin',
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tenant.name,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              isRejected
+                  ? 'Alasan penolakan: ${ver?.rejectionReason ?? 'Data belum sesuai ketentuan. Silakan ajukan ulang atau hubungi admin.'}'
+                  : 'Pengajuan merchant Anda telah kami terima dan sedang diperiksa oleh tim Admin Pusat sesuai ketentuan verifikasi & UU PDP No. 27 Tahun 2022.',
+              style: const TextStyle(fontSize: 13, height: 1.45),
+            ),
+            if (ver?.nikMasked != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                'NIK Terenkripsi: ${ver!.nikMasked}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+            if (ver?.nib != null && ver!.nib!.isNotEmpty)
+              Text(
+                'NIB: ${ver.nib}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+        ],
       ),
     );
   }

@@ -187,7 +187,8 @@ class AppRouter {
         tenantService.businesses.isEmpty) {
       return AppRoutes.admin;
     }
-    if (tenantService.activeTenant == null) {
+    if (tenantService.activeTenant == null ||
+        !tenantService.activeTenant!.isApprovedActive) {
       return AppRoutes.businesses;
     }
     return AppRoutes.dashboard;
@@ -237,7 +238,8 @@ class AppRouter {
 
     // 4. Tenant middleware
     final activeTenant = tenantService.activeTenant;
-    if (policy.requiresTenant && activeTenant == null) {
+    if (policy.requiresTenant &&
+        (activeTenant == null || !activeTenant.isApprovedActive)) {
       return AppRoutes.businesses;
     }
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -5,6 +6,7 @@ import '../../core/auth/auth_service.dart';
 import '../../core/payment/payment_service.dart';
 import '../../core/platform/superadmin_service.dart';
 import '../../core/routing/app_routes.dart';
+import '../../core/tenant/tenant_model.dart';
 import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 import 'payment_gateway_settings_screen.dart';
@@ -14,6 +16,7 @@ enum _ConsoleSection {
   tenants,
   plans,
   upgrades,
+  merchantKyc,
 }
 
 enum _TenantStatusFilter {
@@ -50,6 +53,7 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
   _TenantStatusFilter _statusFilter = _TenantStatusFilter.all;
   String _searchQuery = '';
   String? _upgradeStatusFilter;
+  String? _kycStatusFilter = 'pending_verification';
   final TextEditingController _staticQrisCtrl = TextEditingController();
   final TextEditingController _merchantLabelCtrl = TextEditingController();
   bool _qrisFieldsInitialized = false;
@@ -360,8 +364,14 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
                                       s: s,
                                       isWide: isWide,
                                     ),
-                                  ] else ...[
+                                  ] else if (_activeSection ==
+                                      _ConsoleSection.upgrades) ...[
                                     _buildUpgradesAndQueuesSection(
+                                      s: s,
+                                      isWide: isWide,
+                                    ),
+                                  ] else ...[
+                                    _buildMerchantKycSection(
                                       s: s,
                                       isWide: isWide,
                                     ),
@@ -464,6 +474,19 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
                   setState(() => _activeSection = _ConsoleSection.upgrades);
                   widget.superadminService.loadOperationsData(
                     upgradeStatus: _upgradeStatusFilter,
+                  );
+                  onItemSelected?.call();
+                },
+              ),
+              const SizedBox(height: 4),
+              _SidebarNavItem(
+                icon: Icons.verified_user_outlined,
+                label: 'Verifikasi Merchant (KYC)',
+                isActive: _activeSection == _ConsoleSection.merchantKyc,
+                onTap: () {
+                  setState(() => _activeSection = _ConsoleSection.merchantKyc);
+                  widget.superadminService.fetchMerchantVerifications(
+                    status: _kycStatusFilter,
                   );
                   onItemSelected?.call();
                 },
@@ -2340,6 +2363,322 @@ class _SuperadminPortalScreenState extends State<SuperadminPortalScreen> {
               : (s.errorMessage ?? 'Gagal memperbarui status.'),
         ),
         backgroundColor: ok ? AppColors.successDark : AppColors.rose,
+      ),
+    );
+  }
+
+  Widget _buildMerchantKycSection({
+    required SuperadminService s,
+    required bool isWide,
+  }) {
+    final items = s.merchantVerifications;
+    return Container(
+      padding: EdgeInsets.all(isWide ? 22 : 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE5EAF2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.verified_user_outlined, color: AppColors.primary),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Verifikasi Merchant Baru (KYC & UU PDP No. 27/2022)',
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      'Tinjau NIK, NIB, foto lokasi usaha, dan kelayakan tipe bisnis sebelum usaha diaktifkan.',
+                      style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: () =>
+                    s.fetchMerchantVerifications(status: _kycStatusFilter),
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final opt in [
+                ('pending_verification', 'Menunggu Verifikasi'),
+                ('approved', 'Disetujui'),
+                ('rejected', 'Ditolak'),
+                (null, 'Semua'),
+              ])
+                ChoiceChip(
+                  label: Text(opt.$2),
+                  selected: _kycStatusFilter == opt.$1,
+                  onSelected: (_) {
+                    setState(() => _kycStatusFilter = opt.$1);
+                    s.fetchMerchantVerifications(status: opt.$1);
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Text(
+                  'Belum ada pengajuan merchant pada filter ini.',
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
+              ),
+            )
+          else
+            ...items.map((item) {
+              final spec = TenantModel.businessTypeSpec(item.businessType);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAFBFD),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE5EAF2)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${item.tenantName} (${spec.label})',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Pemilik: ${item.ownerFullName} • NIK: ${item.nikMasked}'
+                            '${item.nib != null ? ' • NIB: ${item.nib}' : ''}',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          Text(
+                            '${item.fullAddress} (${item.photoCount} foto lokasi'
+                            '${item.hasQrisImage ? ' + gambar QRIS' : ''})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    ElevatedButton.icon(
+                      onPressed: () => _openMerchantKycDetailDialog(s, item.id),
+                      icon: const Icon(Icons.visibility_outlined, size: 16),
+                      label: const Text('Tinjau'),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Uint8List? _decodeDataUrl(String? dataUrl) {
+    if (dataUrl == null || dataUrl.isEmpty) return null;
+    final idx = dataUrl.indexOf('base64,');
+    if (idx < 0) return null;
+    try {
+      return base64Decode(dataUrl.substring(idx + 7));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _openMerchantKycDetailDialog(
+    SuperadminService s,
+    String submissionId,
+  ) async {
+    final detail = await s.fetchMerchantVerificationDetail(submissionId);
+    if (!mounted) return;
+    if (detail == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gagal memuat detail verifikasi merchant.')),
+      );
+      return;
+    }
+
+    final qrisPayloadCtrl = TextEditingController(
+      text: (detail.tenantSettings['merchant_qris_static'] as String?) ?? '',
+    );
+    final reasonCtrl = TextEditingController();
+    final spec = TenantModel.businessTypeSpec(detail.businessType);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Tinjauan KYC: ${detail.tenantName}'),
+        content: SingleChildScrollView(
+          child: SizedBox(
+            width: 500,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'UU PDP No. 27/2022: Pembukaan NIK lengkap dicatat otomatis di audit log sistem untuk tujuan verifikasi.',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.primaryDark),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text('Kelompok Bisnis: ${spec.label}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text('Pemilik (KTP): ${detail.ownerFullName}'),
+                Text('NIK KTP: ${detail.nikDecrypted ?? detail.nikMasked}'),
+                Text('NIB: ${detail.nib ?? 'Tidak dilampirkan (Opsional)'}'),
+                Text('Persetujuan UU PDP: ${detail.pdpConsentAccepted ? 'Ya (${detail.pdpConsentVersion ?? ''})' : 'Tidak'}'),
+                const SizedBox(height: 8),
+                Text('Alamat: ${detail.fullAddress}'),
+                const SizedBox(height: 4),
+                Text('Deskripsi: ${detail.businessDescription}'),
+                const SizedBox(height: 12),
+                const Text(
+                  'Foto Lokasi Usaha:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: detail.locationPhotos.map((p) {
+                    final bytes = _decodeDataUrl(p);
+                    if (bytes == null) return const SizedBox.shrink();
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(bytes, width: 220, height: 150, fit: BoxFit.cover),
+                    );
+                  }).toList(),
+                ),
+                if (detail.qrisStaticImage != null) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Gambar QRIS Statis Merchant:',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 6),
+                  if (_decodeDataUrl(detail.qrisStaticImage) != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(
+                        _decodeDataUrl(detail.qrisStaticImage)!,
+                        width: 180,
+                        height: 180,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                ],
+                if (detail.verificationStatus == 'pending_verification') ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: qrisPayloadCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'String QRIS Statis EMVCo Merchant (Opsional / Jika disalin)',
+                      hintText: '000201010211...',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: reasonCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Alasan Penolakan (Wajib jika klik Tolak)',
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+          if (detail.verificationStatus == 'pending_verification') ...[
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(foregroundColor: AppColors.rose),
+              onPressed: () async {
+                if (reasonCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Isi alasan penolakan terlebih dahulu.'),
+                      backgroundColor: AppColors.rose,
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(ctx);
+                await s.reviewMerchantVerification(
+                  detail.id,
+                  action: 'reject',
+                  rejectionReason: reasonCtrl.text,
+                );
+              },
+              child: const Text('Tolak Pengajuan'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.emerald,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final ok = await s.reviewMerchantVerification(
+                  detail.id,
+                  action: 'approve',
+                  merchantQrisStatic: qrisPayloadCtrl.text,
+                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        ok
+                            ? 'Merchant ${detail.tenantName} berhasil diverifikasi dan diaktifkan.'
+                            : (s.errorMessage ?? 'Gagal menyetujui merchant.'),
+                      ),
+                      backgroundColor:
+                          ok ? AppColors.successDark : AppColors.rose,
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.verified, size: 17),
+              label: const Text('Setujui & Aktifkan'),
+            ),
+          ],
+        ],
       ),
     );
   }

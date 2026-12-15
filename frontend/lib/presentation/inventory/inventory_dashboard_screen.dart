@@ -76,7 +76,9 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
   void _openCreateItemDialog() {
     final nameController = TextEditingController();
     final skuController = TextEditingController();
+    final conversionController = TextEditingController(text: '1');
     String unit = 'piece';
+    String bulkUnit = '';
     String itemType = 'sellable';
     bool allowNegative = false;
 
@@ -143,25 +145,76 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
                 DropdownButtonFormField<String>(
                   initialValue: unit,
                   decoration: const InputDecoration(
-                    labelText: 'Satuan Dasar (Unit)',
+                    labelText: 'Satuan Dasar / Eceran (Unit)',
                     border: OutlineInputBorder(),
                   ),
                   items: const [
-                    DropdownMenuItem(
-                      value: 'piece',
-                      child: Text('Pcs (Piece)'),
-                    ),
+                    DropdownMenuItem(value: 'piece', child: Text('Pcs (Piece / Biji)')),
                     DropdownMenuItem(value: 'kg', child: Text('Kg (Kilogram)')),
                     DropdownMenuItem(value: 'gram', child: Text('Gram')),
                     DropdownMenuItem(value: 'liter', child: Text('Liter')),
-                    DropdownMenuItem(
-                      value: 'ml',
-                      child: Text('Mililiter (ml)'),
-                    ),
+                    DropdownMenuItem(value: 'ml', child: Text('Mililiter (ml)')),
+                    DropdownMenuItem(value: 'zak', child: Text('Zak (Semen / Bahan)')),
+                    DropdownMenuItem(value: 'batang', child: Text('Batang (Besi / Pipa / Kayu)')),
+                    DropdownMenuItem(value: 'meter', child: Text('Meter (Kabel / Selang / Kain)')),
+                    DropdownMenuItem(value: 'lembar', child: Text('Lembar (Triplek / Seng / Kaca)')),
+                    DropdownMenuItem(value: 'roll', child: Text('Roll / Gulung')),
+                    DropdownMenuItem(value: 'kaleng', child: Text('Kaleng (Cat / Thinner)')),
+                    DropdownMenuItem(value: 'kubik', child: Text('Kubik / m3 (Pasir / Batu)')),
                     DropdownMenuItem(value: 'box', child: Text('Box / Kotak')),
                     DropdownMenuItem(value: 'pack', child: Text('Pack')),
+                    DropdownMenuItem(value: 'dus', child: Text('Dus')),
+                    DropdownMenuItem(value: 'karton', child: Text('Karton')),
+                    DropdownMenuItem(value: 'karung', child: Text('Karung')),
+                    DropdownMenuItem(value: 'renceng', child: Text('Renceng')),
+                    DropdownMenuItem(value: 'lusin', child: Text('Lusin')),
+                    DropdownMenuItem(value: 'porsi', child: Text('Porsi')),
+                    DropdownMenuItem(value: 'bungkus', child: Text('Bungkus')),
+                    DropdownMenuItem(value: 'botol', child: Text('Botol')),
                   ],
                   onChanged: (val) => setDlgState(() => unit = val ?? 'piece'),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: bulkUnit,
+                        decoration: const InputDecoration(
+                          labelText: 'Satuan Utama / Inti (Opsional)',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: '', child: Text('Tidak ada (Single Unit)')),
+                          DropdownMenuItem(value: 'zak', child: Text('Zak')),
+                          DropdownMenuItem(value: 'dus', child: Text('Dus')),
+                          DropdownMenuItem(value: 'karton', child: Text('Karton')),
+                          DropdownMenuItem(value: 'karung', child: Text('Karung')),
+                          DropdownMenuItem(value: 'bal', child: Text('Bal')),
+                          DropdownMenuItem(value: 'palet', child: Text('Palet')),
+                          DropdownMenuItem(value: 'pack', child: Text('Pack')),
+                          DropdownMenuItem(value: 'lusin', child: Text('Lusin')),
+                          DropdownMenuItem(value: 'ikat', child: Text('Ikat')),
+                          DropdownMenuItem(value: 'roll', child: Text('Roll')),
+                        ],
+                        onChanged: (val) => setDlgState(() => bulkUnit = val ?? ''),
+                      ),
+                    ),
+                    if (bulkUnit.isNotEmpty) ...[
+                      const SizedBox(width: 10),
+                      SizedBox(
+                        width: 120,
+                        child: TextField(
+                          controller: conversionController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            labelText: 'Isi ($unit)',
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 12),
                 SwitchListTile(
@@ -192,6 +245,10 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
                       : null,
                   itemType: itemType,
                   baseUnit: unit,
+                  bulkUnit: bulkUnit.isNotEmpty ? bulkUnit : null,
+                  retailConversion: bulkUnit.isNotEmpty
+                      ? double.tryParse(conversionController.text.trim())
+                      : null,
                   allowNegativeStock: allowNegative,
                 );
               },
@@ -570,6 +627,26 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
                                   const SizedBox(height: 12),
 
                                   // Three Distinct Quantities Row: On Hand, Reserved, Available
+                                  if (item.hasDualUnit)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.primarySoft,
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: AppColors.primaryBorder),
+                                        ),
+                                        child: Text(
+                                          'Stok Inti + Eceran: ${item.formattedDualStock()}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.primaryDark,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   Container(
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(

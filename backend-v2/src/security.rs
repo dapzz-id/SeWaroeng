@@ -9,8 +9,11 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use rand::{distributions::Alphanumeric, rngs::OsRng, Rng};
+use hmac::{Hmac, Mac};
+use rand::{distributions::Alphanumeric, rngs::OsRng, Rng, RngCore};
 use sha2::{Digest, Sha256};
+
+type HmacSha256 = Hmac<Sha256>;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock},
@@ -270,6 +273,161 @@ pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Resp
     res
 }
 
+pub fn validate_nik(raw: &str) -> Result<String, AppError> {
+    let digits: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if digits.len() != 16 || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return Err(AppError::validation_field(
+            "nik",
+            "NIK wajib berupa tepat 16 digit angka sesuai KTP.",
+        ));
+    }
+    Ok(digits)
+}
+
+pub fn mask_nik(nik: &str) -> String {
+    let clean: String = nik.chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean.len() < 8 {
+        return "****".to_string();
+    }
+    let prefix: String = clean.chars().take(4).collect();
+    let suffix: String = clean.chars().skip(clean.len() - 4).collect();
+    format!("{prefix}********{suffix}")
+}
+
+pub fn validate_nib(raw: Option<&str>, required: bool) -> Result<Option<String>, AppError> {
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    if trimmed.is_empty() {
+        if required {
+            return Err(AppError::validation_field(
+                "nib",
+                "NIB wajib diisi untuk tipe bisnis yang diajukan (13 digit angka).",
+            ));
+        }
+        return Ok(None);
+    }
+    let digits: String = trimmed.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if digits.len() != 13 || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return Err(AppError::validation_field(
+            "nib",
+            "Format NIB tidak valid (harus berupa 13 digit angka OSS/BKPM).",
+        ));
+    }
+    Ok(Some(digits))
+}
+
+pub fn validate_image_data_url(
+    raw: &str,
+    field: &str,
+    max_len: usize,
+) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation_field(field, "Berkas gambar tidak boleh kosong."));
+    }
+    if trimmed.len() > max_len {
+        return Err(AppError::validation_field(
+            field,
+            "Ukuran gambar terlalu besar (maksimal ~1.5 MB per gambar).",
+        ));
+    }
+    let valid_prefix = trimmed.starts_with("data:image/jpeg;base64,")
+        || trimmed.starts_with("data:image/jpg;base64,")
+        || trimmed.starts_with("data:image/png;base64,")
+        || trimmed.starts_with("data:image/webp;base64,");
+    if !valid_prefix {
+        return Err(AppError::validation_field(
+            field,
+            "Format gambar wajib JPG, PNG, atau WEBP.",
+        ));
+    }
+    let payload = trimmed.split_once(";base64,").map(|(_, b)| b).unwrap_or("");
+    if payload.len() < 16 {
+        return Err(AppError::validation_field(field, "Data gambar tidak valid atau rusak."));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn derive_pii_keys(secret: &str) -> ([u8; 32], [u8; 32]) {
+    let mut enc_hasher = Sha256::new();
+    enc_hasher.update(b"sewaroeng-uupdp-enc-key:");
+    enc_hasher.update(secret.as_bytes());
+    let enc_key: [u8; 32] = enc_hasher.finalize().into();
+
+    let mut mac_hasher = Sha256::new();
+    mac_hasher.update(b"sewaroeng-uupdp-mac-key:");
+    mac_hasher.update(secret.as_bytes());
+    let mac_key: [u8; 32] = mac_hasher.finalize().into();
+    (enc_key, mac_key)
+}
+
+pub fn encrypt_sensitive_pii(plaintext: &str, secret_key: &str) -> Result<String, AppError> {
+    let (enc_key, mac_key) = derive_pii_keys(secret_key);
+    let mut nonce = [0u8; 16];
+    OsRng.fill_bytes(&mut nonce);
+
+    let pt_bytes = plaintext.as_bytes();
+    let mut cipher = Vec::with_capacity(pt_bytes.len());
+    for (idx, &b) in pt_bytes.iter().enumerate() {
+        let block_idx = (idx / 32) as u32;
+        let offset = idx % 32;
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&enc_key)
+            .map_err(|e| AppError::Internal(format!("Keystream error: {e}")))?;
+        mac.update(&nonce);
+        mac.update(&block_idx.to_be_bytes());
+        let block = mac.finalize().into_bytes();
+        cipher.push(b ^ block[offset]);
+    }
+
+    let mut auth_mac = <HmacSha256 as Mac>::new_from_slice(&mac_key)
+        .map_err(|e| AppError::Internal(format!("Auth MAC error: {e}")))?;
+    auth_mac.update(&nonce);
+    auth_mac.update(&cipher);
+    let tag = auth_mac.finalize().into_bytes();
+
+    Ok(format!(
+        "enc:v1:{}:{}:{}",
+        hex::encode(nonce),
+        hex::encode(cipher),
+        hex::encode(tag)
+    ))
+}
+
+pub fn decrypt_sensitive_pii(encoded: &str, secret_key: &str) -> Result<String, AppError> {
+    let rest = encoded
+        .strip_prefix("enc:v1:")
+        .ok_or_else(|| AppError::Internal("Unsupported PII ciphertext version.".to_string()))?;
+    let parts: Vec<&str> = rest.split(':').collect();
+    if parts.len() != 3 {
+        return Err(AppError::Internal("Malformed PII ciphertext.".to_string()));
+    }
+    let nonce = hex::decode(parts[0]).map_err(|_| AppError::Internal("Invalid PII nonce.".to_string()))?;
+    let cipher = hex::decode(parts[1]).map_err(|_| AppError::Internal("Invalid PII cipher.".to_string()))?;
+    let tag = hex::decode(parts[2]).map_err(|_| AppError::Internal("Invalid PII tag.".to_string()))?;
+
+    let (enc_key, mac_key) = derive_pii_keys(secret_key);
+    let mut auth_mac = <HmacSha256 as Mac>::new_from_slice(&mac_key)
+        .map_err(|e| AppError::Internal(format!("Auth MAC error: {e}")))?;
+    auth_mac.update(&nonce);
+    auth_mac.update(&cipher);
+    auth_mac
+        .verify_slice(&tag)
+        .map_err(|_| AppError::Internal("PII integrity verification failed.".to_string()))?;
+
+    let mut plain = Vec::with_capacity(cipher.len());
+    for (idx, &c) in cipher.iter().enumerate() {
+        let block_idx = (idx / 32) as u32;
+        let offset = idx % 32;
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(&enc_key)
+            .map_err(|e| AppError::Internal(format!("Keystream error: {e}")))?;
+        mac.update(&nonce);
+        mac.update(&block_idx.to_be_bytes());
+        let block = mac.finalize().into_bytes();
+        plain.push(c ^ block[offset]);
+    }
+
+    String::from_utf8(plain).map_err(|_| AppError::Internal("Invalid UTF-8 in PII plaintext.".to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +479,34 @@ mod tests {
         assert!(limiter.check_blocked("k").is_some());
         limiter.clear("k");
         assert!(limiter.check_blocked("k").is_none());
+    }
+
+    #[test]
+    fn pii_encryption_roundtrip_and_tamper_detection() {
+        let nik = validate_nik("3201123456780001").unwrap();
+        assert_eq!(mask_nik(&nik), "3201********0001");
+
+        let enc = encrypt_sensitive_pii(&nik, "super-secret-pdp-key-32bytes").unwrap();
+        assert!(enc.starts_with("enc:v1:"));
+        assert!(!enc.contains(&nik));
+
+        let dec = decrypt_sensitive_pii(&enc, "super-secret-pdp-key-32bytes").unwrap();
+        assert_eq!(dec, nik);
+
+        // Wrong key or tampered payload fails HMAC verification
+        assert!(decrypt_sensitive_pii(&enc, "wrong-key").is_err());
+        let tampered = format!("{}00", &enc[..enc.len() - 2]);
+        assert!(decrypt_sensitive_pii(&tampered, "super-secret-pdp-key-32bytes").is_err());
+    }
+
+    #[test]
+    fn nib_validation_respects_required_flag() {
+        assert_eq!(validate_nib(None, false).unwrap(), None);
+        assert!(validate_nib(None, true).is_err());
+        assert!(validate_nib(Some("12345"), false).is_err());
+        assert_eq!(
+            validate_nib(Some("1234567890123"), true).unwrap(),
+            Some("1234567890123".to_string())
+        );
     }
 }

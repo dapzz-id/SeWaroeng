@@ -3,8 +3,12 @@ use crate::{
     error::AppError,
     handlers::platform::convert_qris_static_to_dynamic_fallback,
     middleware_auth::{AuthUserContext, TenantContext},
+    queue::enqueue_job_tx,
     response::ApiResponse,
-    security::normalize_phone,
+    security::{
+        encrypt_sensitive_pii, mask_nik, normalize_phone, sha256_hex, validate_image_data_url,
+        validate_nib, validate_nik,
+    },
     AppState,
 };
 use axum::{
@@ -13,6 +17,7 @@ use axum::{
     response::Response,
     Json,
 };
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
@@ -26,6 +31,64 @@ pub struct CreateTenantRequest {
     pub outlet_name: Option<String>,
     pub outlet_code: Option<String>,
     pub outlet: Option<OutletNestedInput>,
+    // KYC & Merchant Grouping + UU PDP No. 27/2022
+    pub submit_for_verification: Option<bool>,
+    pub owner_full_name: Option<String>,
+    pub nik: Option<String>,
+    pub nib: Option<String>,
+    pub full_address: Option<String>,
+    pub description: Option<String>,
+    pub location_photos: Option<Vec<String>>,
+    pub qris_static_image: Option<String>,
+    pub merchant_qris_static: Option<String>,
+    pub enabled_modules: Option<Value>,
+    pub pdp_consent_accepted: Option<bool>,
+    pub pdp_consent_version: Option<String>,
+}
+
+pub const SUPPORTED_BUSINESS_TYPES: &[&str] = &[
+    "cafe_restaurant",
+    "warung_makan",
+    "minimarket",
+    "toko_kelontong",
+    "toko_bangunan",
+    "distributor",
+    "pedagang_umkm",
+    "fnb",
+    "retail",
+    "service",
+    "production",
+    "online_seller",
+];
+
+pub fn nib_required_for_business_type(business_type: &str) -> bool {
+    matches!(business_type, "minimarket" | "distributor")
+}
+
+pub fn default_modules_for_business_type(business_type: &str) -> Value {
+    let is_culinary = matches!(business_type, "cafe_restaurant" | "warung_makan" | "fnb");
+    let is_dining_floor = matches!(business_type, "cafe_restaurant" | "fnb");
+    let is_retail_or_material = matches!(
+        business_type,
+        "minimarket" | "toko_kelontong" | "toko_bangunan" | "distributor" | "retail" | "pedagang_umkm"
+    );
+    let is_kitchen_production = is_culinary || business_type == "production";
+
+    json!({
+        "stock_opname": true,
+        "purchasing": !matches!(business_type, "service"),
+        "finance": true,
+        "shifts": true,
+        "customers_loyalty": true,
+        "tables": is_dining_floor,
+        "bookings": is_dining_floor,
+        "orders_kds": is_culinary,
+        "recipes": is_kitchen_production && !is_retail_or_material,
+        "employees": !matches!(business_type, "pedagang_umkm"),
+        "outlets": true,
+        "whatsapp": true,
+        "ai_copilot": true,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,15 +171,17 @@ pub async fn list_tenants(
         r#"
         SELECT
             m.id AS membership_id, t.id, t.name, t.slug, t.code, t.business_type, t.status,
-            t.currency, t.timezone, t.settings,
+            t.currency, t.timezone, t.settings, t.address_line, t.description,
             m.role_id, r.slug AS role_slug, m.outlet_access,
-            m.assigned_outlet_ids, m.custom_permissions
+            m.assigned_outlet_ids, m.custom_permissions,
+            v.verification_status, v.nik_masked, v.nib, v.rejection_reason, v.created_at AS submitted_at
         FROM user_tenant_memberships m
         INNER JOIN tenants t ON t.id = m.tenant_id
         INNER JOIN roles r ON r.id = m.role_id
+        LEFT JOIN merchant_verification_submissions v ON v.tenant_id = t.id
         WHERE m.user_id = $1
           AND m.status = 'active'
-          AND t.is_active = true
+          AND (t.is_active = true OR t.status IN ('pending_verification', 'rejected'))
         ORDER BY t.created_at ASC
         "#,
     )
@@ -141,12 +206,26 @@ pub async fn list_tenants(
 
         let slug: Option<String> = r.try_get("slug")?;
         let code: String = r.try_get("code")?;
+        let ver_status: Option<String> = r.try_get("verification_status").ok().flatten();
+        let submitted_at: Option<DateTime<Utc>> = r.try_get("submitted_at").ok().flatten();
+        let verification_obj = ver_status.map(|vs| {
+            json!({
+                "status": vs,
+                "nik_masked": r.try_get::<Option<String>, _>("nik_masked").ok().flatten(),
+                "nib": r.try_get::<Option<String>, _>("nib").ok().flatten(),
+                "rejection_reason": r.try_get::<Option<String>, _>("rejection_reason").ok().flatten(),
+                "submitted_at": submitted_at.map(|d| d.to_rfc3339()),
+            })
+        });
+
         businesses.push(json!({
             "id": r.try_get::<Uuid, _>("id")?,
             "name": r.try_get::<String, _>("name")?,
             "slug": slug.unwrap_or(code),
             "business_type": r.try_get::<String, _>("business_type")?,
             "status": r.try_get::<String, _>("status")?,
+            "address_line": r.try_get::<Option<String>, _>("address_line").ok().flatten(),
+            "description": r.try_get::<Option<String>, _>("description").ok().flatten(),
             "currency": r.try_get::<String, _>("currency")?,
             "timezone": r.try_get::<String, _>("timezone")?,
             "settings": r.try_get::<Option<Value>, _>("settings")?.unwrap_or_else(|| json!({})),
@@ -155,6 +234,7 @@ pub async fn list_tenants(
             "outlet_access": r.try_get::<String, _>("outlet_access")?,
             "assigned_outlet_ids": r.try_get::<Option<Value>, _>("assigned_outlet_ids")?.unwrap_or_else(|| json!([])),
             "permissions": perms,
+            "verification": verification_obj,
         }));
     }
 
@@ -175,12 +255,158 @@ pub async fn create_tenant(
     }
 
     let business_type = payload.business_type.as_deref().unwrap_or("fnb");
-    if !["fnb", "retail", "service", "production", "online_seller"].contains(&business_type) {
+    if !SUPPORTED_BUSINESS_TYPES.contains(&business_type) {
         return Err(AppError::validation_field(
             "business_type",
-            "Unsupported business_type.",
+            "Tipe bisnis tidak didukung.",
         ));
     }
+
+    let is_kyc_flow = payload.submit_for_verification.unwrap_or(false)
+        || payload.nik.is_some()
+        || payload.pdp_consent_accepted.is_some();
+
+    let mut tenant_status = "active".to_string();
+    let mut kyc_data: Option<(
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        String,
+        Vec<String>,
+        Option<String>,
+        String,
+    )> = None;
+
+    if is_kyc_flow {
+        if payload.pdp_consent_accepted != Some(true) {
+            return Err(AppError::validation_field(
+                "pdp_consent_accepted",
+                "Anda wajib menyetujui pembagian dan pemrosesan data pribadi sesuai UU PDP No. 27 Tahun 2022 untuk verifikasi kebenaran data.",
+            ));
+        }
+
+        let owner_full_name = payload
+            .owner_full_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.len() >= 3 && s.len() <= 160)
+            .ok_or_else(|| {
+                AppError::validation_field(
+                    "owner_full_name",
+                    "Nama lengkap pemilik sesuai KTP wajib diisi (minimal 3 karakter).",
+                )
+            })?
+            .to_string();
+
+        let nik_raw = payload.nik.as_deref().unwrap_or("");
+        let nik_clean = validate_nik(nik_raw)?;
+        let nik_masked = mask_nik(&nik_clean);
+        let nik_blind_hash = sha256_hex(&nik_clean);
+        let nik_encrypted = encrypt_sensitive_pii(&nik_clean, &state.config.pii_encryption_key)?;
+
+        let nib_required = nib_required_for_business_type(business_type);
+        let nib_clean = validate_nib(payload.nib.as_deref(), nib_required)?;
+
+        let full_address = payload
+            .full_address
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.len() >= 10)
+            .ok_or_else(|| {
+                AppError::validation_field(
+                    "full_address",
+                    "Alamat lengkap lokasi usaha wajib diisi minimal 10 karakter.",
+                )
+            })?
+            .to_string();
+
+        let description = payload
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.len() >= 10)
+            .ok_or_else(|| {
+                AppError::validation_field(
+                    "description",
+                    "Deskripsi usaha wajib diisi minimal 10 karakter.",
+                )
+            })?
+            .to_string();
+
+        let raw_photos = payload.location_photos.clone().unwrap_or_default();
+        if raw_photos.is_empty() {
+            return Err(AppError::validation_field(
+                "location_photos",
+                "Foto lokasi usaha wajib diunggah (minimal 1 gambar, maksimal 2 gambar).",
+            ));
+        }
+        if raw_photos.len() > 2 {
+            return Err(AppError::validation_field(
+                "location_photos",
+                "Foto lokasi usaha maksimal 2 gambar.",
+            ));
+        }
+        let mut validated_photos = Vec::with_capacity(raw_photos.len());
+        for photo in raw_photos {
+            validated_photos.push(validate_image_data_url(&photo, "location_photos", 2_400_000)?);
+        }
+
+        let qris_img = match payload
+            .qris_static_image
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(img) => Some(validate_image_data_url(img, "qris_static_image", 2_400_000)?),
+            None => None,
+        };
+
+        let consent_ver = payload
+            .pdp_consent_version
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("UU-PDP-27-2022-v1")
+            .to_string();
+
+        tenant_status = "pending_verification".to_string();
+        kyc_data = Some((
+            owner_full_name,
+            nik_encrypted,
+            nik_masked,
+            nik_blind_hash,
+            nib_clean,
+            full_address,
+            description,
+            validated_photos,
+            qris_img,
+            consent_ver,
+        ));
+    }
+
+    let resolved_modules = payload
+        .enabled_modules
+        .clone()
+        .unwrap_or_else(|| default_modules_for_business_type(business_type));
+
+    let mut initial_settings_map = Map::new();
+    initial_settings_map.insert("enabled_modules".to_string(), resolved_modules);
+    if let Some(ref raw_qris) = payload.merchant_qris_static {
+        let trimmed = raw_qris.trim();
+        if !trimmed.is_empty() {
+            convert_qris_static_to_dynamic_fallback(trimmed, 1000).map_err(|_| {
+                AppError::validation_field(
+                    "merchant_qris_static",
+                    "Payload QRIS statis toko tidak valid (wajib standar EMVCo).",
+                )
+            })?;
+            initial_settings_map.insert("merchant_qris_static".to_string(), Value::String(trimmed.to_string()));
+        }
+    }
+    let initial_settings = Value::Object(initial_settings_map);
 
     let base_slug = slugify(payload.slug.as_deref().unwrap_or(name));
     let unique_suffix = &Uuid::now_v7().to_string()[..6];
@@ -220,13 +446,23 @@ pub async fn create_tenant(
 
     let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
 
+    let addr_opt = kyc_data
+        .as_ref()
+        .map(|k| k.5.clone())
+        .or_else(|| payload.full_address.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
+    let desc_opt = kyc_data
+        .as_ref()
+        .map(|k| k.6.clone())
+        .or_else(|| payload.description.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
+
     sqlx::query(
         r#"
         INSERT INTO tenants (
             id, name, slug, code, business_type, owner_user_id,
+            description, address_line,
             status, is_active, currency, timezone, settings, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'active', true, 'IDR', 'Asia/Jakarta', '{}'::jsonb, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, 'IDR', 'Asia/Jakarta', $10, NOW(), NOW())
         "#,
     )
     .bind(tenant_id)
@@ -235,8 +471,82 @@ pub async fn create_tenant(
     .bind(&code)
     .bind(business_type)
     .bind(auth.user_id)
+    .bind(&desc_opt)
+    .bind(&addr_opt)
+    .bind(&tenant_status)
+    .bind(&initial_settings)
     .execute(&mut *tx)
     .await?;
+
+    let mut verification_summary: Option<Value> = None;
+    if let Some((
+        owner_full_name,
+        nik_encrypted,
+        nik_masked,
+        nik_blind_hash,
+        nib_clean,
+        full_address,
+        description,
+        validated_photos,
+        qris_img,
+        consent_ver,
+    )) = kyc_data
+    {
+        let sub_id = Uuid::now_v7();
+        sqlx::query(
+            r#"
+            INSERT INTO merchant_verification_submissions (
+                id, tenant_id, submitted_by_user_id, business_type, owner_full_name,
+                nik_encrypted, nik_masked, nik_blind_hash, nib,
+                full_address, business_description, location_photos, qris_static_image,
+                pdp_consent_accepted, pdp_consent_version, pdp_consent_at,
+                pdp_consent_ip, pdp_consent_user_agent, verification_status,
+                created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, NOW(), $15, $16, 'pending_verification', NOW(), NOW())
+            "#,
+        )
+        .bind(sub_id)
+        .bind(tenant_id)
+        .bind(auth.user_id)
+        .bind(business_type)
+        .bind(&owner_full_name)
+        .bind(&nik_encrypted)
+        .bind(&nik_masked)
+        .bind(&nik_blind_hash)
+        .bind(&nib_clean)
+        .bind(&full_address)
+        .bind(&description)
+        .bind(json!(validated_photos))
+        .bind(&qris_img)
+        .bind(&consent_ver)
+        .bind(auth.client_ip.as_deref())
+        .bind(auth.user_agent.as_deref())
+        .execute(&mut *tx)
+        .await?;
+
+        let _ = enqueue_job_tx(
+            &mut tx,
+            "notifications",
+            "notification.app",
+            Some(tenant_id),
+            json!({
+                "type": "merchant_kyc_submitted",
+                "title": format!("Pengajuan Verifikasi Merchant {name}"),
+                "message": "Data KYC dan lokasi usaha Anda diterima dengan persetujuan UU PDP No. 27/2022 dan sedang menunggu verifikasi Admin.",
+                "severity": "info",
+            }),
+        )
+        .await;
+
+        verification_summary = Some(json!({
+            "id": sub_id,
+            "status": "pending_verification",
+            "nik_masked": nik_masked,
+            "nib": nib_clean,
+            "pdp_consent_version": consent_ver,
+        }));
+    }
 
     sqlx::query(
         r#"
@@ -318,10 +628,13 @@ pub async fn create_tenant(
                 "name": name,
                 "slug": slug,
                 "business_type": business_type,
-                "status": "active",
+                "status": tenant_status,
+                "address_line": addr_opt,
+                "description": desc_opt,
                 "currency": "IDR",
                 "timezone": "Asia/Jakarta",
-                "settings": {},
+                "settings": initial_settings,
+                "verification": verification_summary,
             },
             "outlet": {
                 "id": outlet_id,
@@ -336,7 +649,11 @@ pub async fn create_tenant(
                 "outlet_access": "all",
             },
         }),
-        Some("Business and initial outlet created successfully."),
+        Some(if tenant_status == "pending_verification" {
+            "Pendaftaran merchant dikirim. Menunggu verifikasi Admin."
+        } else {
+            "Business and initial outlet created successfully."
+        }),
     ))
 }
 
@@ -1143,4 +1460,31 @@ pub async fn create_test_record(
         None,
         StatusCode::CREATED,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nib_is_required_only_for_minimarket_and_distributor() {
+        assert!(nib_required_for_business_type("minimarket"));
+        assert!(nib_required_for_business_type("distributor"));
+        assert!(!nib_required_for_business_type("warung_makan"));
+        assert!(!nib_required_for_business_type("toko_bangunan"));
+        assert!(!nib_required_for_business_type("pedagang_umkm"));
+    }
+
+    #[test]
+    fn business_type_presets_configure_appropriate_modules() {
+        let cafe = default_modules_for_business_type("cafe_restaurant");
+        assert_eq!(cafe["tables"], Value::Bool(true));
+        assert_eq!(cafe["orders_kds"], Value::Bool(true));
+
+        let material = default_modules_for_business_type("toko_bangunan");
+        assert_eq!(material["stock_opname"], Value::Bool(true));
+        assert_eq!(material["purchasing"], Value::Bool(true));
+        assert_eq!(material["tables"], Value::Bool(false));
+        assert_eq!(material["bookings"], Value::Bool(false));
+    }
 }

@@ -44,6 +44,8 @@ pub struct CreateInventoryItemRequest {
     pub name: String,
     pub item_type: Option<String>,
     pub base_unit: Option<String>,
+    pub bulk_unit: Option<String>,
+    pub retail_conversion: Option<Decimal>,
     pub allow_negative_stock: Option<bool>,
 }
 
@@ -433,7 +435,8 @@ pub async fn list_items(
     let rows = sqlx::query(
         r#"
         SELECT i.id, i.tenant_id, i.product_variant_id, i.sku, i.name,
-               i.item_type, i.base_unit, i.status, i.allow_negative_stock,
+               i.item_type, i.base_unit, i.bulk_unit, COALESCE(i.retail_conversion, 1)::FLOAT8 AS retail_conversion,
+               i.status, i.allow_negative_stock,
                COALESCE((SELECT SUM(il.on_hand)::FLOAT8 FROM inventory_item_locations il WHERE il.tenant_id = i.tenant_id AND il.inventory_item_id = i.id), 0) AS total_on_hand,
                COALESCE((SELECT SUM(il.reserved)::FLOAT8 FROM inventory_item_locations il WHERE il.tenant_id = i.tenant_id AND il.inventory_item_id = i.id), 0) AS total_reserved
         FROM inventory_items i
@@ -502,6 +505,8 @@ pub async fn list_items(
             "name": row.try_get::<String, _>("name")?,
             "item_type": row.try_get::<String, _>("item_type")?,
             "base_unit": row.try_get::<String, _>("base_unit")?,
+            "bulk_unit": row.try_get::<Option<String>, _>("bulk_unit").ok().flatten(),
+            "retail_conversion": row.try_get::<f64, _>("retail_conversion").unwrap_or(1.0).max(1.0),
             "status": row.try_get::<String, _>("status")?,
             "allow_negative_stock": row.try_get::<bool, _>("allow_negative_stock")?,
             "total_on_hand": total_on_hand,
@@ -544,15 +549,26 @@ pub async fn create_item(
     let id = Uuid::now_v7();
     let item_type = payload.item_type.as_deref().unwrap_or("sellable");
     let base_unit = payload.base_unit.as_deref().unwrap_or("piece");
+    let bulk_unit = payload
+        .bulk_unit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let retail_conversion = payload
+        .retail_conversion
+        .filter(|d| *d > Decimal::ZERO)
+        .unwrap_or(Decimal::ONE);
     let allow_neg = payload.allow_negative_stock.unwrap_or(false);
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     sqlx::query(
         r#"
         INSERT INTO inventory_items (
-            id, tenant_id, product_variant_id, sku, name, item_type, production_mode, base_unit, status, allow_negative_stock, created_at, updated_at
+            id, tenant_id, product_variant_id, sku, name, item_type, production_mode,
+            base_unit, bulk_unit, retail_conversion, status, allow_negative_stock, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'stocked', $7, 'active', $8, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, 'stocked', $7, $8, $9, 'active', $10, NOW(), NOW())
         "#,
     )
     .bind(id)
@@ -562,6 +578,8 @@ pub async fn create_item(
     .bind(name)
     .bind(item_type)
     .bind(base_unit)
+    .bind(&bulk_unit)
+    .bind(retail_conversion)
     .bind(allow_neg)
     .execute(&mut *tx)
     .await?;
@@ -575,6 +593,8 @@ pub async fn create_item(
             "name": name,
             "item_type": item_type,
             "base_unit": base_unit,
+            "bulk_unit": bulk_unit,
+            "retail_conversion": retail_conversion.to_string().parse::<f64>().unwrap_or(1.0),
             "status": "active",
             "allow_negative_stock": allow_neg,
         }),
@@ -593,7 +613,7 @@ pub async fn show_item(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let row = sqlx::query(
-        "SELECT id, tenant_id, product_variant_id, sku, name, item_type, base_unit, status, allow_negative_stock FROM inventory_items WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+        "SELECT id, tenant_id, product_variant_id, sku, name, item_type, base_unit, bulk_unit, COALESCE(retail_conversion, 1)::FLOAT8 AS retail_conversion, status, allow_negative_stock FROM inventory_items WHERE tenant_id = $1 AND id = $2 LIMIT 1",
     )
     .bind(ctx.tenant_id)
     .bind(item_id)
@@ -646,6 +666,8 @@ pub async fn show_item(
             "name": row.try_get::<String, _>("name")?,
             "item_type": row.try_get::<String, _>("item_type")?,
             "base_unit": row.try_get::<String, _>("base_unit")?,
+            "bulk_unit": row.try_get::<Option<String>, _>("bulk_unit").ok().flatten(),
+            "retail_conversion": row.try_get::<f64, _>("retail_conversion").unwrap_or(1.0).max(1.0),
             "status": row.try_get::<String, _>("status")?,
             "allow_negative_stock": row.try_get::<bool, _>("allow_negative_stock")?,
             "location_balances": loc_list,

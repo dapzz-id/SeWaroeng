@@ -889,6 +889,18 @@ pub fn build_router(state: AppState) -> Router {
             "/platform/queues",
             get(handlers::platform::list_platform_queues),
         )
+        .route(
+            "/platform/merchant-verifications",
+            get(handlers::platform::list_merchant_verifications),
+        )
+        .route(
+            "/platform/merchant-verifications/{id}",
+            get(handlers::platform::show_merchant_verification_detail),
+        )
+        .route(
+            "/platform/merchant-verifications/{id}/review",
+            post(handlers::platform::review_merchant_verification),
+        )
         // Tenant Subscription Self-Service & QRIS Dinamis Upgrades
         .route(
             "/subscription",
@@ -1027,6 +1039,7 @@ mod tests {
             email_webhook_url: None,
             email_api_key: None,
             email_from: "SeWaroeng <noreply@sewaroeng.id>".to_string(),
+            pii_encryption_key: "test-uupdp-key-for-router-build-only".to_string(),
         };
         let state = AppState::new(pool, config);
         let _router = build_router(state);

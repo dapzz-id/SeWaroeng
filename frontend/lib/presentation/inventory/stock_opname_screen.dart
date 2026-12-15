@@ -299,7 +299,11 @@ class _CreateOpnameDialogState extends State<_CreateOpnameDialog> {
       _bulkControllers.putIfAbsent(item.id, () => TextEditingController());
       _packSizeControllers.putIfAbsent(
         item.id,
-        () => TextEditingController(text: '1'),
+        () => TextEditingController(
+          text: item.retailConversion % 1 == 0
+              ? item.retailConversion.toInt().toString()
+              : item.retailConversion.toString(),
+        ),
       );
       _retailControllers.putIfAbsent(item.id, () => TextEditingController());
     }
@@ -635,10 +639,10 @@ class _CreateOpnameDialogState extends State<_CreateOpnameDialog> {
                                             const TextInputType.numberWithOptions(
                                           decimal: true,
                                         ),
-                                        decoration: const InputDecoration(
-                                          labelText: 'Jml Inti',
-                                          hintText: 'Dus/Sak',
-                                          border: OutlineInputBorder(),
+                                        decoration: InputDecoration(
+                                          labelText: 'Jml ${item.bulkUnit ?? 'Inti'}',
+                                          hintText: item.bulkUnit ?? 'Dus/Sak',
+                                          border: const OutlineInputBorder(),
                                           isDense: true,
                                         ),
                                       ),

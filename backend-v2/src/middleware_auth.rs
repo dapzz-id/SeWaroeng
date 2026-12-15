@@ -213,6 +213,18 @@ impl TenantContext {
 
         let tenant_active: bool = row.try_get("tenant_is_active")?;
         let tenant_status: String = row.try_get("tenant_status")?;
+        if tenant_status == "pending_verification" {
+            return Err(AppError::forbidden(
+                "Pendaftaran merchant Anda sedang menunggu verifikasi Admin.",
+                "MERCHANT_PENDING_VERIFICATION",
+            ));
+        }
+        if tenant_status == "rejected" {
+            return Err(AppError::forbidden(
+                "Pengajuan verifikasi merchant ditolak. Silakan periksa catatan Admin.",
+                "MERCHANT_VERIFICATION_REJECTED",
+            ));
+        }
         if !tenant_active || tenant_status != "active" {
             return Err(AppError::forbidden(
                 "This business is suspended or archived.",

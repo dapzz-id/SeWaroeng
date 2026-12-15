@@ -1,3 +1,51 @@
+class BusinessTypeSpec {
+  final String id;
+  final String label;
+  final String subtitle;
+  final bool nibRequired;
+  final String nibHint;
+  final List<String> recommendedUnits;
+  final String? defaultBulkUnit;
+  final String defaultBaseUnit;
+
+  const BusinessTypeSpec({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    required this.nibRequired,
+    required this.nibHint,
+    required this.recommendedUnits,
+    this.defaultBulkUnit,
+    required this.defaultBaseUnit,
+  });
+}
+
+class MerchantVerificationSummary {
+  final String status;
+  final String? nikMasked;
+  final String? nib;
+  final String? rejectionReason;
+  final String? submittedAt;
+
+  const MerchantVerificationSummary({
+    required this.status,
+    this.nikMasked,
+    this.nib,
+    this.rejectionReason,
+    this.submittedAt,
+  });
+
+  factory MerchantVerificationSummary.fromJson(Map<String, dynamic> json) {
+    return MerchantVerificationSummary(
+      status: (json['status'] as String?) ?? 'pending_verification',
+      nikMasked: json['nik_masked'] as String?,
+      nib: json['nib'] as String?,
+      rejectionReason: json['rejection_reason'] as String?,
+      submittedAt: json['submitted_at'] as String?,
+    );
+  }
+}
+
 class TenantModel {
   final String id;
   final String name;
@@ -22,6 +70,7 @@ class TenantModel {
   final List<String> permissions;
   final List<String> divisionNames;
   final Map<String, dynamic> settings;
+  final MerchantVerificationSummary? verification;
 
   const TenantModel({
     required this.id,
@@ -47,7 +96,12 @@ class TenantModel {
     this.permissions = const [],
     this.divisionNames = const [],
     this.settings = const {},
+    this.verification,
   });
+
+  bool get isPendingVerification => status.toLowerCase() == 'pending_verification';
+  bool get isVerificationRejected => status.toLowerCase() == 'rejected';
+  bool get isApprovedActive => status.toLowerCase() == 'active';
 
   String get normalizedRole => (role ?? 'owner').toLowerCase();
   bool get isOwner => normalizedRole == 'owner' || permissions.contains('*');
@@ -139,24 +193,113 @@ class TenantModel {
     },
   ];
 
+  static const List<BusinessTypeSpec> businessTypeCatalog = [
+    BusinessTypeSpec(
+      id: 'cafe_restaurant',
+      label: 'Kafe & Restoran',
+      subtitle: 'Meja, reservasi, layar dapur (KDS), resep & kasir.',
+      nibRequired: false,
+      nibHint: 'NIB Opsional (13 digit bila badan usaha/PKP)',
+      recommendedUnits: ['porsi', 'pcs', 'kg', 'gram', 'liter', 'ml', 'pack'],
+      defaultBulkUnit: 'pack',
+      defaultBaseUnit: 'porsi',
+    ),
+    BusinessTypeSpec(
+      id: 'warung_makan',
+      label: 'Warung Makan & Kuliner',
+      subtitle: 'Kasir cepat, pesanan dapur & stok bahan baku.',
+      nibRequired: false,
+      nibHint: 'NIB Opsional (UMKM / PIRT jika ada)',
+      recommendedUnits: ['porsi', 'bungkus', 'pcs', 'kg', 'liter'],
+      defaultBulkUnit: 'karung',
+      defaultBaseUnit: 'porsi',
+    ),
+    BusinessTypeSpec(
+      id: 'minimarket',
+      label: 'Minimarket & Swalayan',
+      subtitle: 'Kasir barcode, stok multi-rak, opname & pemasok (NIB Wajib).',
+      nibRequired: true,
+      nibHint: 'NIB Wajib 13 digit (izin ritel modern OSS)',
+      recommendedUnits: ['pcs', 'pack', 'renceng', 'dus', 'karton', 'lusin', 'botol'],
+      defaultBulkUnit: 'karton',
+      defaultBaseUnit: 'pcs',
+    ),
+    BusinessTypeSpec(
+      id: 'toko_kelontong',
+      label: 'Toko Kelontong & Sembako',
+      subtitle: 'Stok karung/dus + eceran renteng/kg, opname & kasir.',
+      nibRequired: false,
+      nibHint: 'NIB Opsional (jika terdaftar OSS RBA)',
+      recommendedUnits: ['pcs', 'renceng', 'bungkus', 'pack', 'dus', 'karung', 'kg', 'liter'],
+      defaultBulkUnit: 'karung',
+      defaultBaseUnit: 'pcs',
+    ),
+    BusinessTypeSpec(
+      id: 'toko_bangunan',
+      label: 'Toko Material & Bangunan',
+      subtitle: 'Stok inti & eceran (zak, kg, batang, meter, lembar, kaleng).',
+      nibRequired: false,
+      nibHint: 'NIB Opsional (wajib bila PKP/badan usaha PT/CV)',
+      recommendedUnits: ['zak', 'kg', 'batang', 'meter', 'lembar', 'dus', 'kaleng', 'liter', 'roll', 'kubik', 'pcs'],
+      defaultBulkUnit: 'zak',
+      defaultBaseUnit: 'kg',
+    ),
+    BusinessTypeSpec(
+      id: 'distributor',
+      label: 'Distributor & Agen Grosir',
+      subtitle: 'Multi-gudang, stok bal/karton + eceran, PO pemasok & piutang.',
+      nibRequired: true,
+      nibHint: 'NIB Wajib 13 digit (distributor/pedagang besar OSS)',
+      recommendedUnits: ['karton', 'dus', 'karung', 'bal', 'palet', 'zak', 'pack', 'lusin', 'pcs', 'kg'],
+      defaultBulkUnit: 'karton',
+      defaultBaseUnit: 'pcs',
+    ),
+    BusinessTypeSpec(
+      id: 'pedagang_umkm',
+      label: 'Pedagang UMKM / Booth / Kaki Lima',
+      subtitle: 'Kasir ringkas, QRIS/COD, tanpa menu restoran yang rumit.',
+      nibRequired: false,
+      nibHint: 'NIB Opsional (bisa mendaftar hanya dengan NIK KTP)',
+      recommendedUnits: ['pcs', 'porsi', 'bungkus', 'botol', 'kg'],
+      defaultBulkUnit: 'pack',
+      defaultBaseUnit: 'pcs',
+    ),
+  ];
+
+  static BusinessTypeSpec businessTypeSpec(String id) {
+    return businessTypeCatalog.firstWhere(
+      (spec) => spec.id == id,
+      orElse: () => businessTypeCatalog.first,
+    );
+  }
+
   static Map<String, bool> defaultModulesForBusinessType(String businessType) {
-    final isRetailOrService =
+    final isCulinary =
+        businessType == 'cafe_restaurant' ||
+        businessType == 'warung_makan' ||
+        businessType == 'fnb';
+    final isDiningFloor =
+        businessType == 'cafe_restaurant' || businessType == 'fnb';
+    final isPureTrade =
+        businessType == 'minimarket' ||
+        businessType == 'toko_kelontong' ||
+        businessType == 'toko_bangunan' ||
+        businessType == 'distributor' ||
         businessType == 'retail' ||
         businessType == 'online_seller' ||
-        businessType == 'service';
+        businessType == 'pedagang_umkm';
+
     return {
       'stock_opname': true,
-      'purchasing': true,
+      'purchasing': businessType != 'service',
       'finance': true,
       'shifts': true,
       'customers_loyalty': true,
-      'tables': !isRetailOrService,
-      'bookings': !isRetailOrService,
-      'orders_kds': !isRetailOrService,
-      'recipes': !isRetailOrService && businessType != 'production'
-          ? true
-          : (businessType == 'production'),
-      'employees': true,
+      'tables': isDiningFloor,
+      'bookings': isDiningFloor,
+      'orders_kds': isCulinary,
+      'recipes': (isCulinary || businessType == 'production') && !isPureTrade,
+      'employees': businessType != 'pedagang_umkm',
       'outlets': true,
       'whatsapp': true,
       'ai_copilot': true,
@@ -312,6 +455,11 @@ class TenantModel {
       settings: json['settings'] is Map
           ? Map<String, dynamic>.from(json['settings'] as Map)
           : const {},
+      verification: json['verification'] is Map<String, dynamic>
+          ? MerchantVerificationSummary.fromJson(
+              json['verification'] as Map<String, dynamic>,
+            )
+          : null,
     );
   }
 

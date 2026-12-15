@@ -124,6 +124,8 @@ class InventoryItemModel {
   final String name;
   final String itemType;
   final String baseUnit;
+  final String? bulkUnit;
+  final double retailConversion;
   final String status;
   final bool allowNegativeStock;
   final double totalOnHand;
@@ -143,6 +145,8 @@ class InventoryItemModel {
     required this.name,
     this.itemType = 'sellable',
     this.baseUnit = 'piece',
+    this.bulkUnit,
+    this.retailConversion = 1.0,
     this.status = 'active',
     this.allowNegativeStock = false,
     this.totalOnHand = 0.0,
@@ -174,6 +178,31 @@ class InventoryItemModel {
       ? locationBalance!.reserved.toStringAsFixed(2)
       : totalReserved.toStringAsFixed(2);
 
+  double get numericOnHand =>
+      locationBalance != null ? locationBalance!.onHand : totalOnHand;
+
+  bool get hasDualUnit =>
+      bulkUnit != null && bulkUnit!.trim().isNotEmpty && retailConversion > 1;
+
+  String formattedDualStock([double? overrideQty]) {
+    final qty = overrideQty ?? numericOnHand;
+    if (!hasDualUnit) {
+      final clean = qty % 1 == 0 ? qty.toInt().toString() : qty.toStringAsFixed(2);
+      return '$clean $baseUnit';
+    }
+    final conv = retailConversion;
+    final wholeBulk = (qty / conv).floor();
+    final rem = qty - (wholeBulk * conv);
+    final remStr = rem % 1 == 0 ? rem.toInt().toString() : rem.toStringAsFixed(2);
+    if (wholeBulk <= 0) {
+      return '$remStr $baseUnit';
+    }
+    if (rem.abs() < 0.0001) {
+      return '$wholeBulk ${bulkUnit!} (@$conv $baseUnit)';
+    }
+    return '$wholeBulk ${bulkUnit!} + $remStr $baseUnit';
+  }
+
   factory InventoryItemModel.fromJson(Map<String, dynamic> json) {
     InventoryItemLocationModel? locBal;
     if (json['location_balance'] != null) {
@@ -202,6 +231,10 @@ class InventoryItemModel {
       name: json['name'] as String? ?? '',
       itemType: json['item_type'] as String? ?? 'sellable',
       baseUnit: json['base_unit'] as String? ?? 'piece',
+      bulkUnit: json['bulk_unit'] as String?,
+      retailConversion:
+          (double.tryParse(json['retail_conversion']?.toString() ?? '1') ?? 1.0)
+              .clamp(1.0, 1000000.0),
       status: json['status'] as String? ?? 'active',
       allowNegativeStock: json['allow_negative_stock'] as bool? ?? false,
       totalOnHand:

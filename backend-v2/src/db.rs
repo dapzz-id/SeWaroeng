@@ -186,6 +186,38 @@ pub async fn ensure_v2_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ NULL",
         "ALTER TABLE orders ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ NULL",
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_pickup_code_unique ON orders(pickup_code) WHERE pickup_code IS NOT NULL",
+        r#"
+        CREATE TABLE IF NOT EXISTS merchant_verification_submissions (
+            id UUID PRIMARY KEY,
+            tenant_id UUID NOT NULL UNIQUE REFERENCES tenants(id) ON DELETE CASCADE,
+            submitted_by_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            business_type VARCHAR(40) NOT NULL,
+            owner_full_name VARCHAR(160) NOT NULL,
+            nik_encrypted TEXT NOT NULL,
+            nik_masked VARCHAR(24) NOT NULL,
+            nik_blind_hash VARCHAR(64) NOT NULL,
+            nib VARCHAR(30) NULL,
+            full_address TEXT NOT NULL,
+            business_description TEXT NOT NULL,
+            location_photos JSONB NOT NULL DEFAULT '[]'::jsonb,
+            qris_static_image TEXT NULL,
+            pdp_consent_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+            pdp_consent_version VARCHAR(50) NOT NULL,
+            pdp_consent_at TIMESTAMPTZ NOT NULL,
+            pdp_consent_ip VARCHAR(64) NULL,
+            pdp_consent_user_agent TEXT NULL,
+            verification_status VARCHAR(32) NOT NULL DEFAULT 'pending_verification',
+            reviewed_by UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+            reviewed_at TIMESTAMPTZ NULL,
+            rejection_reason TEXT NULL,
+            admin_notes TEXT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS idx_merchant_verif_status ON merchant_verification_submissions(verification_status, created_at DESC)",
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS bulk_unit VARCHAR(30) NULL",
+        "ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS retail_conversion NUMERIC(15, 4) NOT NULL DEFAULT 1",
         "DROP POLICY IF EXISTS outlets_tenant_isolation_policy ON outlets",
         r#"
         CREATE POLICY outlets_tenant_isolation_policy ON outlets

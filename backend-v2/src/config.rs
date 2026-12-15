@@ -11,6 +11,7 @@ pub struct AppConfig {
     pub email_webhook_url: Option<String>,
     pub email_api_key: Option<String>,
     pub email_from: String,
+    pub pii_encryption_key: String,
 }
 
 impl AppConfig {
@@ -57,6 +58,11 @@ impl AppConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "SeWaroeng <noreply@sewaroeng.id>".to_string());
+        let pii_encryption_key = env::var("PII_ENCRYPTION_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.len() >= 16)
+            .unwrap_or_else(|| format!("uupdp-v1::{database_url}"));
 
         Ok(Self {
             host,
@@ -68,6 +74,7 @@ impl AppConfig {
             email_webhook_url,
             email_api_key,
             email_from,
+            pii_encryption_key,
         })
     }
 }

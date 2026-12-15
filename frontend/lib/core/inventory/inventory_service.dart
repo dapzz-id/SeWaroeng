@@ -210,6 +210,8 @@ class InventoryService extends ChangeNotifier {
     String? productVariantId,
     String itemType = 'sellable',
     String baseUnit = 'piece',
+    String? bulkUnit,
+    double? retailConversion,
     bool allowNegativeStock = false,
   }) async {
     _setLoading(true);
@@ -225,6 +227,10 @@ class InventoryService extends ChangeNotifier {
           'product_variant_id': ?productVariantId,
           'item_type': itemType,
           'base_unit': baseUnit,
+          if (bulkUnit != null && bulkUnit.trim().isNotEmpty)
+            'bulk_unit': bulkUnit.trim(),
+          if (retailConversion != null && retailConversion > 0)
+            'retail_conversion': retailConversion,
           'allow_negative_stock': allowNegativeStock,
         },
         idempotencyKey: idempotencyKey,

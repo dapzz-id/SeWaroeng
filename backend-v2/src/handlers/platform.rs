@@ -4,6 +4,7 @@ use crate::{
     middleware_auth::{AuthUserContext, TenantContext},
     queue::{enqueue_job_pool, enqueue_job_tx},
     response::ApiResponse,
+    security::decrypt_sensitive_pii,
     AppState,
 };
 use axum::{
@@ -2099,5 +2100,387 @@ pub async fn list_platform_queues(
             },
         }),
         None,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MerchantVerificationListQuery {
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReviewMerchantVerificationRequest {
+    pub action: String, // "approve" | "reject"
+    pub rejection_reason: Option<String>,
+    pub admin_notes: Option<String>,
+    pub merchant_qris_static: Option<String>,
+}
+
+pub async fn list_merchant_verifications(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+    Query(query): Query<MerchantVerificationListQuery>,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let status_filter = query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let rows = sqlx::query(
+        r#"
+        SELECT v.id, v.tenant_id, v.submitted_by_user_id, v.business_type,
+               v.owner_full_name, v.nik_masked, v.nib, v.full_address,
+               v.business_description, jsonb_array_length(v.location_photos) AS photo_count,
+               (v.qris_static_image IS NOT NULL AND v.qris_static_image <> '') AS has_qris_image,
+               v.pdp_consent_accepted, v.pdp_consent_version, v.pdp_consent_at,
+               v.verification_status, v.reviewed_at, v.rejection_reason, v.admin_notes,
+               v.created_at,
+               t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status,
+               t.settings AS tenant_settings,
+               u.email AS owner_email
+        FROM merchant_verification_submissions v
+        INNER JOIN tenants t ON t.id = v.tenant_id
+        LEFT JOIN users u ON u.id = v.submitted_by_user_id
+        WHERE ($1::text IS NULL OR v.verification_status = $1::text)
+        ORDER BY v.created_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(status_filter)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let consent_at: Option<DateTime<Utc>> = r.try_get("pdp_consent_at").ok();
+            let reviewed_at: Option<DateTime<Utc>> = r.try_get("reviewed_at").ok().flatten();
+            let created_at: Option<DateTime<Utc>> = r.try_get("created_at").ok();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "tenant_id": r.try_get::<Uuid, _>("tenant_id").ok(),
+                "tenant_name": r.try_get::<String, _>("tenant_name").ok(),
+                "tenant_slug": r.try_get::<Option<String>, _>("tenant_slug").ok().flatten(),
+                "tenant_status": r.try_get::<String, _>("tenant_status").ok(),
+                "tenant_settings": r.try_get::<Option<Value>, _>("tenant_settings").ok().flatten().unwrap_or_else(|| json!({})),
+                "owner_email": r.try_get::<Option<String>, _>("owner_email").ok().flatten(),
+                "business_type": r.try_get::<String, _>("business_type").ok(),
+                "owner_full_name": r.try_get::<String, _>("owner_full_name").ok(),
+                "nik_masked": r.try_get::<String, _>("nik_masked").ok(),
+                "nib": r.try_get::<Option<String>, _>("nib").ok().flatten(),
+                "full_address": r.try_get::<String, _>("full_address").ok(),
+                "business_description": r.try_get::<String, _>("business_description").ok(),
+                "photo_count": r.try_get::<i32, _>("photo_count").unwrap_or(0),
+                "has_qris_image": r.try_get::<bool, _>("has_qris_image").unwrap_or(false),
+                "pdp_consent_accepted": r.try_get::<bool, _>("pdp_consent_accepted").unwrap_or(false),
+                "pdp_consent_version": r.try_get::<String, _>("pdp_consent_version").ok(),
+                "pdp_consent_at": consent_at.map(|d| d.to_rfc3339()),
+                "verification_status": r.try_get::<String, _>("verification_status").ok(),
+                "reviewed_at": reviewed_at.map(|d| d.to_rfc3339()),
+                "rejection_reason": r.try_get::<Option<String>, _>("rejection_reason").ok().flatten(),
+                "admin_notes": r.try_get::<Option<String>, _>("admin_notes").ok().flatten(),
+                "created_at": created_at.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(items, None))
+}
+
+pub async fn show_merchant_verification_detail(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+    Path(id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+
+    let mut tx = begin_platform_tx(&state.pool).await?;
+    let row = sqlx::query(
+        r#"
+        SELECT v.*, t.name AS tenant_name, t.slug AS tenant_slug, t.settings AS tenant_settings,
+               u.email AS owner_email
+        FROM merchant_verification_submissions v
+        INNER JOIN tenants t ON t.id = v.tenant_id
+        LEFT JOIN users u ON u.id = v.submitted_by_user_id
+        WHERE v.id = $1
+        LIMIT 1
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Pengajuan verifikasi tidak ditemukan.", "VERIFICATION_NOT_FOUND"))?;
+
+    let tenant_id: Uuid = row.try_get("tenant_id")?;
+    let nik_enc: String = row.try_get("nik_encrypted")?;
+    let nik_plain = decrypt_sensitive_pii(&nik_enc, &state.config.pii_encryption_key)
+        .unwrap_or_else(|_| row.try_get::<String, _>("nik_masked").unwrap_or_default());
+
+    // Mandatory UU PDP audit trail whenever full decrypted PII is accessed
+    write_audit_log(
+        &mut tx,
+        Some(tenant_id),
+        Some(auth.user_id),
+        "platform.merchant_kyc.viewed",
+        "merchant_verification_submission",
+        Some(id),
+        None,
+        Some(json!({ "nik_masked": row.try_get::<String, _>("nik_masked").ok(), "purpose": "superadmin_kyc_review" })),
+        auth.request_id.as_deref(),
+        auth.client_ip.as_deref(),
+        auth.user_agent.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+
+    let consent_at: Option<DateTime<Utc>> = row.try_get("pdp_consent_at").ok();
+    let reviewed_at: Option<DateTime<Utc>> = row.try_get("reviewed_at").ok().flatten();
+    let created_at: Option<DateTime<Utc>> = row.try_get("created_at").ok();
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": row.try_get::<Uuid, _>("id")?,
+            "tenant_id": tenant_id,
+            "tenant_name": row.try_get::<String, _>("tenant_name")?,
+            "tenant_slug": row.try_get::<Option<String>, _>("tenant_slug")?,
+            "tenant_settings": row.try_get::<Option<Value>, _>("tenant_settings")?.unwrap_or_else(|| json!({})),
+            "owner_email": row.try_get::<Option<String>, _>("owner_email").ok().flatten(),
+            "business_type": row.try_get::<String, _>("business_type")?,
+            "owner_full_name": row.try_get::<String, _>("owner_full_name")?,
+            "nik_masked": row.try_get::<String, _>("nik_masked")?,
+            "nik_decrypted": nik_plain,
+            "nib": row.try_get::<Option<String>, _>("nib").ok().flatten(),
+            "full_address": row.try_get::<String, _>("full_address")?,
+            "business_description": row.try_get::<String, _>("business_description")?,
+            "location_photos": row.try_get::<Value, _>("location_photos")?,
+            "qris_static_image": row.try_get::<Option<String>, _>("qris_static_image").ok().flatten(),
+            "pdp_consent_accepted": row.try_get::<bool, _>("pdp_consent_accepted")?,
+            "pdp_consent_version": row.try_get::<String, _>("pdp_consent_version")?,
+            "pdp_consent_at": consent_at.map(|d| d.to_rfc3339()),
+            "verification_status": row.try_get::<String, _>("verification_status")?,
+            "reviewed_at": reviewed_at.map(|d| d.to_rfc3339()),
+            "rejection_reason": row.try_get::<Option<String>, _>("rejection_reason").ok().flatten(),
+            "admin_notes": row.try_get::<Option<String>, _>("admin_notes").ok().flatten(),
+            "created_at": created_at.map(|d| d.to_rfc3339()),
+        }),
+        None,
+    ))
+}
+
+pub async fn review_merchant_verification(
+    State(state): State<AppState>,
+    auth: AuthUserContext,
+    Path(id): Path<Uuid>,
+    Json(payload): Json<ReviewMerchantVerificationRequest>,
+) -> Result<Response, AppError> {
+    ensure_superadmin(&auth)?;
+    let action = payload.action.trim().to_lowercase();
+    if action != "approve" && action != "reject" {
+        return Err(AppError::validation_field("action", "action harus approve atau reject."));
+    }
+
+    if action == "reject"
+        && payload
+            .rejection_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+    {
+        return Err(AppError::validation_field(
+            "rejection_reason",
+            "Alasan penolakan wajib diisi agar pemilik usaha mengetahui bagian yang perlu diperbaiki.",
+        ));
+    }
+
+    let mut tx = begin_platform_tx(&state.pool).await?;
+    let sub = sqlx::query(
+        r#"
+        SELECT v.id, v.tenant_id, v.submitted_by_user_id, v.verification_status,
+               t.name AS tenant_name, t.settings AS tenant_settings,
+               u.email AS owner_email
+        FROM merchant_verification_submissions v
+        INNER JOIN tenants t ON t.id = v.tenant_id
+        LEFT JOIN users u ON u.id = v.submitted_by_user_id
+        WHERE v.id = $1
+        FOR UPDATE
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Pengajuan verifikasi tidak ditemukan.", "VERIFICATION_NOT_FOUND"))?;
+
+    let tenant_id: Uuid = sub.try_get("tenant_id")?;
+    let tenant_name: String = sub.try_get("tenant_name")?;
+    let owner_email: Option<String> = sub.try_get("owner_email").ok().flatten();
+    let mut tenant_settings = sub
+        .try_get::<Option<Value>, _>("tenant_settings")?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+
+    if let Some(ref raw_qris) = payload.merchant_qris_static {
+        let trimmed = raw_qris.trim();
+        if !trimmed.is_empty() {
+            convert_qris_static_to_dynamic_fallback(trimmed, 1000).map_err(|_| {
+                AppError::validation_field(
+                    "merchant_qris_static",
+                    "Payload QRIS statis tidak valid (wajib standar EMVCo).",
+                )
+            })?;
+            tenant_settings.insert("merchant_qris_static".to_string(), Value::String(trimmed.to_string()));
+        }
+    }
+
+    let (new_ver_status, new_tenant_status) = if action == "approve" {
+        ("approved", "active")
+    } else {
+        ("rejected", "rejected")
+    };
+
+    sqlx::query(
+        r#"
+        UPDATE merchant_verification_submissions
+        SET verification_status = $1,
+            reviewed_by = $2,
+            reviewed_at = NOW(),
+            rejection_reason = $3,
+            admin_notes = $4,
+            updated_at = NOW()
+        WHERE id = $5
+        "#,
+    )
+    .bind(new_ver_status)
+    .bind(auth.user_id)
+    .bind(payload.rejection_reason.as_deref().map(str::trim))
+    .bind(payload.admin_notes.as_deref().map(str::trim))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE tenants SET status = $1, is_active = true, settings = $2, updated_at = NOW() WHERE id = $3",
+    )
+    .bind(new_tenant_status)
+    .bind(Value::Object(tenant_settings))
+    .bind(tenant_id)
+    .execute(&mut *tx)
+    .await?;
+
+    // Assign default Free / Trial subscription when approving a newly verified merchant
+    if action == "approve" {
+        let has_sub: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE tenant_id = $1)",
+        )
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !has_sub {
+            if let Some(free_plan_id) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM subscription_plans WHERE is_active = true ORDER BY price_minor ASC, sort_order ASC LIMIT 1",
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                let now = Utc::now();
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO subscriptions (
+                        id, tenant_id, plan_id, status, starts_at, current_period_start,
+                        current_period_end, trial_ends_at, billing_provider, metadata, created_at, updated_at
+                    )
+                    VALUES ($1, $2, $3, 'trialing', $4, $4, $5, $5, 'manual', '{"source":"merchant_kyc_approval"}'::jsonb, NOW(), NOW())
+                    "#,
+                )
+                .bind(Uuid::now_v7())
+                .bind(tenant_id)
+                .bind(free_plan_id)
+                .bind(now)
+                .bind(now + Duration::days(14))
+                .execute(&mut *tx)
+                .await;
+            }
+        }
+    }
+
+    write_audit_log(
+        &mut tx,
+        Some(tenant_id),
+        Some(auth.user_id),
+        if action == "approve" {
+            "platform.merchant_kyc.approved"
+        } else {
+            "platform.merchant_kyc.rejected"
+        },
+        "merchant_verification_submission",
+        Some(id),
+        None,
+        Some(json!({ "status": new_ver_status, "rejection_reason": payload.rejection_reason })),
+        auth.request_id.as_deref(),
+        auth.client_ip.as_deref(),
+        auth.user_agent.as_deref(),
+    )
+    .await?;
+
+    let notif_title = if action == "approve" {
+        format!("Usaha Disetujui: {tenant_name}")
+    } else {
+        format!("Verifikasi Usaha Ditolak: {tenant_name}")
+    };
+    let notif_msg = if action == "approve" {
+        format!("Selamat! Akun merchant {tenant_name} telah diverifikasi dan sekarang aktif digunakan.")
+    } else {
+        format!(
+            "Pengajuan merchant {tenant_name} ditolak dengan alasan: {}",
+            payload.rejection_reason.as_deref().unwrap_or("-")
+        )
+    };
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "notifications",
+        "notification.app",
+        Some(tenant_id),
+        json!({
+            "type": if action == "approve" { "merchant_kyc_approved" } else { "merchant_kyc_rejected" },
+            "title": notif_title,
+            "message": notif_msg,
+            "severity": if action == "approve" { "info" } else { "high" },
+        }),
+    )
+    .await;
+
+    if let Some(email) = owner_email {
+        let _ = enqueue_job_tx(
+            &mut tx,
+            "email",
+            "notification.email",
+            Some(tenant_id),
+            json!({
+                "recipient_email": email,
+                "subject": notif_title,
+                "body_text": notif_msg,
+                "template_key": if action == "approve" { "merchant_kyc_approved" } else { "merchant_kyc_rejected" },
+            }),
+        )
+        .await;
+    }
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": id,
+            "tenant_id": tenant_id,
+            "verification_status": new_ver_status,
+            "tenant_status": new_tenant_status,
+        }),
+        Some(if action == "approve" {
+            "Merchant berhasil diverifikasi dan diaktifkan."
+        } else {
+            "Pengajuan merchant ditolak dengan alasan tercatat."
+        }),
     ))
 }

@@ -38,7 +38,7 @@ class TenantService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Onboard / Create a new business and first outlet atomically.
+  /// Onboard / Create a new business (or submit Merchant KYC verification + UU PDP consent).
   Future<bool> createBusiness({
     required String name,
     String? slug,
@@ -46,6 +46,17 @@ class TenantService extends ChangeNotifier {
     String? outletName,
     String? outletCode,
     String? idempotencyKey,
+    bool submitForVerification = false,
+    String? ownerFullName,
+    String? nik,
+    String? nib,
+    String? fullAddress,
+    String? description,
+    List<String>? locationPhotos,
+    String? qrisStaticImage,
+    String? merchantQrisStatic,
+    Map<String, bool>? enabledModules,
+    bool? pdpConsentAccepted,
   }) async {
     _setLoading(true);
     _setError(null);
@@ -64,6 +75,24 @@ class TenantService extends ChangeNotifier {
             'outlet_name': outletName.trim(),
           if (outletCode != null && outletCode.trim().isNotEmpty)
             'outlet_code': outletCode.trim().toUpperCase(),
+          if (submitForVerification) 'submit_for_verification': true,
+          if (ownerFullName != null && ownerFullName.trim().isNotEmpty)
+            'owner_full_name': ownerFullName.trim(),
+          if (nik != null && nik.trim().isNotEmpty) 'nik': nik.trim(),
+          if (nib != null && nib.trim().isNotEmpty) 'nib': nib.trim(),
+          if (fullAddress != null && fullAddress.trim().isNotEmpty)
+            'full_address': fullAddress.trim(),
+          if (description != null && description.trim().isNotEmpty)
+            'description': description.trim(),
+          if (locationPhotos != null && locationPhotos.isNotEmpty)
+            'location_photos': locationPhotos,
+          if (qrisStaticImage != null && qrisStaticImage.trim().isNotEmpty)
+            'qris_static_image': qrisStaticImage.trim(),
+          if (merchantQrisStatic != null && merchantQrisStatic.trim().isNotEmpty)
+            'merchant_qris_static': merchantQrisStatic.trim(),
+          if (enabledModules != null) 'enabled_modules': enabledModules,
+          if (pdpConsentAccepted != null)
+            'pdp_consent_accepted': pdpConsentAccepted,
         },
       );
 
@@ -76,10 +105,14 @@ class TenantService extends ChangeNotifier {
         final newOutlet = OutletModel.fromJson(outletJson);
 
         _businesses.add(newTenant);
-        await setActiveTenant(newTenant, reloadOutlets: false);
-        _outlets = [newOutlet];
-        _activeOutlet = newOutlet;
-        await tokenStorage.saveActiveOutletId(newOutlet.id);
+        if (newTenant.isApprovedActive) {
+          await setActiveTenant(newTenant, reloadOutlets: false);
+          _outlets = [newOutlet];
+          _activeOutlet = newOutlet;
+          await tokenStorage.saveActiveOutletId(newOutlet.id);
+        } else {
+          notifyListeners();
+        }
 
         _setLoading(false);
         return true;
@@ -109,21 +142,23 @@ class TenantService extends ChangeNotifier {
             .map((item) => TenantModel.fromJson(item as Map<String, dynamic>))
             .toList();
 
-        // Restore active tenant context from storage
+        // Restore active tenant context from storage (only approved active tenants)
+        final approvedBusinesses =
+            _businesses.where((b) => b.isApprovedActive).toList();
         final storedTenantId = await tokenStorage.getActiveTenantId();
         if (storedTenantId != null) {
-          final matched = _businesses
+          final matched = approvedBusinesses
               .where((b) => b.id == storedTenantId)
               .firstOrNull;
           if (matched != null) {
             await setActiveTenant(matched, reloadOutlets: true);
-          } else if (_businesses.isNotEmpty) {
-            await setActiveTenant(_businesses.first, reloadOutlets: true);
+          } else if (approvedBusinesses.isNotEmpty) {
+            await setActiveTenant(approvedBusinesses.first, reloadOutlets: true);
           } else {
             await clearContext();
           }
-        } else if (_businesses.isNotEmpty) {
-          await setActiveTenant(_businesses.first, reloadOutlets: true);
+        } else if (approvedBusinesses.isNotEmpty) {
+          await setActiveTenant(approvedBusinesses.first, reloadOutlets: true);
         }
       }
     } catch (_) {

@@ -167,6 +167,98 @@ class QueueJobItem {
   }
 }
 
+class MerchantVerificationItem {
+  final String id;
+  final String tenantId;
+  final String tenantName;
+  final String tenantSlug;
+  final String tenantStatus;
+  final String? ownerEmail;
+  final String businessType;
+  final String ownerFullName;
+  final String nikMasked;
+  final String? nikDecrypted;
+  final String? nib;
+  final String fullAddress;
+  final String businessDescription;
+  final int photoCount;
+  final List<String> locationPhotos;
+  final bool hasQrisImage;
+  final String? qrisStaticImage;
+  final bool pdpConsentAccepted;
+  final String? pdpConsentVersion;
+  final String? pdpConsentAt;
+  final String verificationStatus;
+  final String? rejectionReason;
+  final String? adminNotes;
+  final Map<String, dynamic> tenantSettings;
+  final String? createdAt;
+
+  const MerchantVerificationItem({
+    required this.id,
+    required this.tenantId,
+    required this.tenantName,
+    required this.tenantSlug,
+    required this.tenantStatus,
+    this.ownerEmail,
+    required this.businessType,
+    required this.ownerFullName,
+    required this.nikMasked,
+    this.nikDecrypted,
+    this.nib,
+    required this.fullAddress,
+    required this.businessDescription,
+    this.photoCount = 0,
+    this.locationPhotos = const [],
+    this.hasQrisImage = false,
+    this.qrisStaticImage,
+    this.pdpConsentAccepted = false,
+    this.pdpConsentVersion,
+    this.pdpConsentAt,
+    required this.verificationStatus,
+    this.rejectionReason,
+    this.adminNotes,
+    this.tenantSettings = const {},
+    this.createdAt,
+  });
+
+  factory MerchantVerificationItem.fromJson(Map<String, dynamic> json) {
+    return MerchantVerificationItem(
+      id: (json['id'] as String?) ?? '',
+      tenantId: (json['tenant_id'] as String?) ?? '',
+      tenantName: (json['tenant_name'] as String?) ?? '',
+      tenantSlug: (json['tenant_slug'] as String?) ?? '',
+      tenantStatus: (json['tenant_status'] as String?) ?? 'pending_verification',
+      ownerEmail: json['owner_email'] as String?,
+      businessType: (json['business_type'] as String?) ?? 'fnb',
+      ownerFullName: (json['owner_full_name'] as String?) ?? '',
+      nikMasked: (json['nik_masked'] as String?) ?? '',
+      nikDecrypted: json['nik_decrypted'] as String?,
+      nib: json['nib'] as String?,
+      fullAddress: (json['full_address'] as String?) ?? '',
+      businessDescription: (json['business_description'] as String?) ?? '',
+      photoCount: (json['photo_count'] as num?)?.toInt() ?? 0,
+      locationPhotos: (json['location_photos'] as List?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      hasQrisImage: json['has_qris_image'] as bool? ?? false,
+      qrisStaticImage: json['qris_static_image'] as String?,
+      pdpConsentAccepted: json['pdp_consent_accepted'] as bool? ?? false,
+      pdpConsentVersion: json['pdp_consent_version'] as String?,
+      pdpConsentAt: json['pdp_consent_at'] as String?,
+      verificationStatus:
+          (json['verification_status'] as String?) ?? 'pending_verification',
+      rejectionReason: json['rejection_reason'] as String?,
+      adminNotes: json['admin_notes'] as String?,
+      tenantSettings: json['tenant_settings'] is Map
+          ? Map<String, dynamic>.from(json['tenant_settings'] as Map)
+          : const {},
+      createdAt: json['created_at'] as String?,
+    );
+  }
+}
+
 class SuperadminService extends ChangeNotifier {
   final ApiClient apiClient;
 
@@ -177,6 +269,7 @@ class SuperadminService extends ChangeNotifier {
   Map<String, int> _upgradeSummary = const {};
   List<QueueSummaryItem> _queueSummaries = [];
   List<QueueJobItem> _recentQueueJobs = [];
+  List<MerchantVerificationItem> _merchantVerifications = [];
   bool _isLoading = false;
   bool _isSavingOps = false;
   String? _errorMessage;
@@ -189,6 +282,8 @@ class SuperadminService extends ChangeNotifier {
   Map<String, int> get upgradeSummary => _upgradeSummary;
   List<QueueSummaryItem> get queueSummaries => _queueSummaries;
   List<QueueJobItem> get recentQueueJobs => _recentQueueJobs;
+  List<MerchantVerificationItem> get merchantVerifications =>
+      _merchantVerifications;
   bool get isLoading => _isLoading;
   bool get isSavingOps => _isSavingOps;
   String? get errorMessage => _errorMessage;
@@ -422,6 +517,88 @@ class SuperadminService extends ChangeNotifier {
       }
     } catch (_) {
       // Non-fatal
+    }
+  }
+
+  Future<void> fetchMerchantVerifications({String? status}) async {
+    try {
+      final path = status != null && status.isNotEmpty
+          ? '/api/v1/platform/merchant-verifications?status=$status'
+          : '/api/v1/platform/merchant-verifications';
+      final res = await apiClient.get<dynamic>(path);
+      if (res.isSuccess && res.data != null) {
+        final raw = res.data;
+        final list = raw is List
+            ? raw
+            : (raw is Map && raw['data'] is List ? raw['data'] as List : const []);
+        _merchantVerifications = list
+            .whereType<Map>()
+            .map(
+              (e) => MerchantVerificationItem.fromJson(
+                Map<String, dynamic>.from(e),
+              ),
+            )
+            .toList();
+        notifyListeners();
+      }
+    } catch (_) {
+      // Non-fatal
+    }
+  }
+
+  Future<MerchantVerificationItem?> fetchMerchantVerificationDetail(String id) async {
+    try {
+      final res = await apiClient.get<dynamic>(
+        '/api/v1/platform/merchant-verifications/$id',
+      );
+      if (res.isSuccess && res.data is Map) {
+        final raw = Map<String, dynamic>.from(res.data as Map);
+        final map = raw['data'] is Map
+            ? Map<String, dynamic>.from(raw['data'] as Map)
+            : raw;
+        return MerchantVerificationItem.fromJson(map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> reviewMerchantVerification(
+    String id, {
+    required String action,
+    String? rejectionReason,
+    String? adminNotes,
+    String? merchantQrisStatic,
+  }) async {
+    _isSavingOps = true;
+    _setError(null);
+    try {
+      final res = await apiClient.post<dynamic>(
+        '/api/v1/platform/merchant-verifications/$id/review',
+        body: {
+          'action': action,
+          if (rejectionReason != null && rejectionReason.trim().isNotEmpty)
+            'rejection_reason': rejectionReason.trim(),
+          if (adminNotes != null && adminNotes.trim().isNotEmpty)
+            'admin_notes': adminNotes.trim(),
+          if (merchantQrisStatic != null && merchantQrisStatic.trim().isNotEmpty)
+            'merchant_qris_static': merchantQrisStatic.trim(),
+        },
+      );
+      if (res.isSuccess) {
+        await Future.wait([
+          fetchMerchantVerifications(),
+          loadDashboard(),
+        ]);
+        return true;
+      }
+      _setError(res.message ?? 'Gagal memproses verifikasi merchant.');
+      return false;
+    } catch (e) {
+      _setError('Kesalahan verifikasi merchant: $e');
+      return false;
+    } finally {
+      _isSavingOps = false;
+      notifyListeners();
     }
   }
 }
