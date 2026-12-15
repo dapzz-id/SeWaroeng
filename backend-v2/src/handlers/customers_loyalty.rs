@@ -112,6 +112,7 @@ pub struct AdjustPointsRequest {
     pub points: i64,
     #[serde(rename = "type")]
     pub ledger_type: Option<String>,
+    #[serde(alias = "reason")]
     pub notes: Option<String>,
 }
 
@@ -1360,6 +1361,12 @@ pub async fn redeem_reward(
     let validity_days: i32 = reward.try_get("validity_days")?;
     let expires_at = Utc::now() + Duration::days(i64::from(validity_days));
 
+    let reward_name = reward.try_get::<String, _>("name")?;
+    let disc_amt = reward.try_get::<i64, _>("discount_amount_minor")?;
+    let disc_pct = reward.try_get::<Option<i32>, _>("discount_percent")?;
+    let min_purch = reward.try_get::<i64, _>("min_purchase_minor")?;
+    let issued_at = Utc::now();
+
     sqlx::query(
         r#"
         INSERT INTO loyalty_vouchers (
@@ -1367,7 +1374,7 @@ pub async fn redeem_reward(
             discount_amount_minor, discount_percent, min_purchase_minor,
             issued_at, expires_at, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, NOW(), $10, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, NOW(), NOW())
         "#,
     )
     .bind(voucher_id)
@@ -1376,9 +1383,10 @@ pub async fn redeem_reward(
     .bind(customer_id)
     .bind(payload.reward_id)
     .bind(&code)
-    .bind(reward.try_get::<i64, _>("discount_amount_minor")?)
-    .bind(reward.try_get::<Option<i32>, _>("discount_percent")?)
-    .bind(reward.try_get::<i64, _>("min_purchase_minor")?)
+    .bind(disc_amt)
+    .bind(disc_pct)
+    .bind(min_purch)
+    .bind(issued_at)
     .bind(expires_at)
     .execute(&mut *tx)
     .await?;
@@ -1400,7 +1408,7 @@ pub async fn redeem_reward(
     .bind(-points_cost)
     .bind(new_bal)
     .bind(voucher_id)
-    .bind(format!("Redeemed reward: {}", reward.try_get::<String, _>("name")?))
+    .bind(format!("Redeemed reward: {reward_name}"))
     .execute(&mut *tx)
     .await?;
 
@@ -1408,8 +1416,16 @@ pub async fn redeem_reward(
 
     Ok(ApiResponse::success(
         json!({
+            "id": voucher_id,
             "voucher_id": voucher_id,
             "code": code,
+            "status": "active",
+            "reward_name": reward_name,
+            "discount_amount_minor": disc_amt,
+            "discount_percent": disc_pct,
+            "min_purchase_minor": min_purch,
+            "is_valid": true,
+            "issued_at": issued_at.to_rfc3339(),
             "points_spent": points_cost,
             "current_balance": new_bal,
             "expires_at": expires_at.to_rfc3339(),

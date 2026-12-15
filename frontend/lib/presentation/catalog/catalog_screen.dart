@@ -3,6 +3,7 @@ import '../../core/catalog/catalog_service.dart';
 import '../../core/catalog/product_model.dart';
 import '../../core/tenant/tenant_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/app_workspace_shell.dart';
 import 'category_management_sheet.dart';
 import 'modifier_management_sheet.dart';
 import 'product_form_screen.dart';
@@ -83,9 +84,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final insideShell = AppWorkspaceShellScope.maybeOf(context) != null;
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
+        automaticallyImplyLeading: !insideShell,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

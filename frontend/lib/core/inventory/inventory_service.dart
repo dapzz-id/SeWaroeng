@@ -163,20 +163,35 @@ class InventoryService extends ChangeNotifier {
       final response = await apiClient.get<dynamic>(path);
 
       if (response.isSuccess && response.data != null) {
-        final raw =
-            response.data is Map && (response.data as Map).containsKey('data')
-            ? (response.data as Map)['data'] as Map<String, dynamic>
-            : response.data as Map<String, dynamic>;
-        final List<dynamic> itemsList = raw['items'] as List<dynamic>? ?? [];
+        final dynamic rawResp = response.data;
+        List<dynamic> itemsList = const [];
+        Map<String, dynamic>? pagination;
+        if (rawResp is List) {
+          itemsList = rawResp;
+        } else if (rawResp is Map) {
+          final dynamic inner = rawResp['data'] is Map ? rawResp['data'] : rawResp;
+          if (inner is Map) {
+            itemsList = (inner['items'] as List<dynamic>?) ??
+                (inner['data'] as List<dynamic>?) ??
+                const [];
+            if (inner['pagination'] is Map<String, dynamic>) {
+              pagination = inner['pagination'] as Map<String, dynamic>;
+            }
+          } else if (inner is List) {
+            itemsList = inner;
+          }
+        }
         _items = itemsList
-            .map((i) => InventoryItemModel.fromJson(i as Map<String, dynamic>))
+            .whereType<Map<String, dynamic>>()
+            .map(InventoryItemModel.fromJson)
             .toList();
 
-        final pagination = raw['pagination'] as Map<String, dynamic>?;
         if (pagination != null) {
-          _totalItems = pagination['total'] as int? ?? _items.length;
-          _currentPage = pagination['current_page'] as int? ?? 1;
-          _lastPage = pagination['last_page'] as int? ?? 1;
+          _totalItems = (pagination['total'] as num?)?.toInt() ?? _items.length;
+          _currentPage = (pagination['current_page'] as num?)?.toInt() ?? 1;
+          _lastPage = (pagination['last_page'] as num?)?.toInt() ?? 1;
+        } else {
+          _totalItems = _items.length;
         }
       } else {
         _setError(response.message ?? 'Gagal memuat barang.');
@@ -328,15 +343,23 @@ class InventoryService extends ChangeNotifier {
       final response = await apiClient.get<dynamic>(path);
 
       if (response.isSuccess && response.data != null) {
-        final raw =
-            response.data is Map && (response.data as Map).containsKey('data')
-            ? (response.data as Map)['data'] as Map<String, dynamic>
-            : response.data as Map<String, dynamic>;
-        final list = raw['items'] as List<dynamic>? ?? [];
+        final dynamic rawResp = response.data;
+        List<dynamic> list = const [];
+        if (rawResp is List) {
+          list = rawResp;
+        } else if (rawResp is Map) {
+          final dynamic inner = rawResp['data'] is Map ? rawResp['data'] : rawResp;
+          if (inner is Map) {
+            list = (inner['items'] as List<dynamic>?) ??
+                (inner['data'] as List<dynamic>?) ??
+                const [];
+          } else if (inner is List) {
+            list = inner;
+          }
+        }
         return list
-            .map(
-              (m) => InventoryMovementModel.fromJson(m as Map<String, dynamic>),
-            )
+            .whereType<Map<String, dynamic>>()
+            .map(InventoryMovementModel.fromJson)
             .toList();
       }
     } catch (e) {
@@ -358,13 +381,23 @@ class InventoryService extends ChangeNotifier {
       final response = await apiClient.get<dynamic>(path);
 
       if (response.isSuccess && response.data != null) {
-        final raw =
-            response.data is Map && (response.data as Map).containsKey('data')
-            ? (response.data as Map)['data'] as Map<String, dynamic>
-            : response.data as Map<String, dynamic>;
-        final list = raw['items'] as List<dynamic>? ?? [];
+        final dynamic rawResp = response.data;
+        List<dynamic> list = const [];
+        if (rawResp is List) {
+          list = rawResp;
+        } else if (rawResp is Map) {
+          final dynamic inner = rawResp['data'] is Map ? rawResp['data'] : rawResp;
+          if (inner is Map) {
+            list = (inner['items'] as List<dynamic>?) ??
+                (inner['data'] as List<dynamic>?) ??
+                const [];
+          } else if (inner is List) {
+            list = inner;
+          }
+        }
         _opnames = list
-            .map((o) => StockOpnameModel.fromJson(o as Map<String, dynamic>))
+            .whereType<Map<String, dynamic>>()
+            .map(StockOpnameModel.fromJson)
             .toList();
       }
     } catch (e) {

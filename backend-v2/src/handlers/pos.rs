@@ -59,6 +59,7 @@ pub struct SaleModifierInput {
 
 #[derive(Debug, Deserialize)]
 pub struct ApplyVoucherRequest {
+    #[serde(alias = "voucher_code")]
     pub code: String,
 }
 
@@ -67,6 +68,8 @@ pub struct FinalizeSaleRequest {
     pub payment_method: Option<String>,
     pub amount_minor: Option<i64>,
     pub customer_id: Option<Uuid>,
+    pub discount_minor: Option<i64>,
+    pub tax_minor: Option<i64>,
     pub notes: Option<String>,
 }
 
@@ -107,7 +110,7 @@ pub async fn pos_catalog(
             json!({
                 "id": c.try_get::<Uuid, _>("id").ok(),
                 "name": c.try_get::<String, _>("name").ok(),
-                "slug": c.try_get::<Option<String>, _>("slug").ok().flatten(),
+                "slug": c.try_get::<Option<String>, _>("slug").ok().flatten().unwrap_or_default(),
                 "sort_order": c.try_get::<i32, _>("sort_order").unwrap_or(0),
             })
         })
@@ -115,8 +118,9 @@ pub async fn pos_catalog(
 
     let prod_rows = sqlx::query(
         r#"
-        SELECT p.id, p.category_id, p.name, p.sku, p.product_type, p.description, p.sort_order
+        SELECT p.id, p.category_id, c.name AS category_name, p.name, p.sku, p.product_type, p.description, p.sort_order
         FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id AND c.tenant_id = p.tenant_id
         WHERE p.tenant_id = $1 AND p.status = 'active'
           AND NOT EXISTS (
               SELECT 1 FROM product_outlet_availabilities poa
@@ -161,15 +165,27 @@ pub async fn pos_catalog(
         let variants: Vec<Value> = var_rows
             .into_iter()
             .map(|vr| {
+                let vid = vr.try_get::<Uuid, _>("id").unwrap_or_default();
                 let price: i64 = vr.try_get("unit_price_minor").unwrap_or(0);
+                let price_id = vr.try_get::<Option<Uuid>, _>("price_id").ok().flatten();
+                let resolved_price = if price_id.is_some() || price > 0 {
+                    json!({
+                        "price_id": price_id.unwrap_or(vid),
+                        "amount": price,
+                        "currency": "IDR",
+                    })
+                } else {
+                    Value::Null
+                };
                 json!({
-                    "id": vr.try_get::<Uuid, _>("id").ok(),
+                    "id": vid,
                     "name": vr.try_get::<String, _>("name").ok(),
                     "sku": vr.try_get::<Option<String>, _>("sku").ok().flatten(),
                     "is_default": vr.try_get::<bool, _>("is_default").unwrap_or(false),
                     "price_minor": price,
                     "price": price,
-                    "price_id": vr.try_get::<Option<Uuid>, _>("price_id").ok().flatten(),
+                    "price_id": price_id,
+                    "resolved_price": resolved_price,
                 })
             })
             .collect();
@@ -201,17 +217,21 @@ pub async fn pos_catalog(
             let mlist: Vec<Value> = mods
                 .into_iter()
                 .map(|m| {
+                    let delta = m.try_get::<i64, _>("price_delta").unwrap_or(0);
                     json!({
                         "id": m.try_get::<Uuid, _>("id").ok(),
                         "name": m.try_get::<String, _>("name").ok(),
-                        "price_delta": m.try_get::<i64, _>("price_delta").unwrap_or(0),
+                        "price_delta": delta,
+                        "price_adjustment": delta,
                     })
                 })
                 .collect();
+            let sel_mode = mg.try_get::<String, _>("selection_mode").unwrap_or_else(|_| "multiple".to_string());
             mod_groups.push(json!({
                 "id": mg_id,
                 "name": mg.try_get::<String, _>("name").ok(),
-                "selection_mode": mg.try_get::<String, _>("selection_mode").ok(),
+                "selection_mode": sel_mode,
+                "selection_type": sel_mode,
                 "min_selection": mg.try_get::<i32, _>("min_selection").unwrap_or(0),
                 "max_selection": mg.try_get::<i32, _>("max_selection").unwrap_or(1),
                 "is_required": mg.try_get::<bool, _>("is_required").unwrap_or(false),
@@ -222,6 +242,7 @@ pub async fn pos_catalog(
         products.push(json!({
             "id": pid,
             "category_id": pr.try_get::<Option<Uuid>, _>("category_id")?,
+            "category_name": pr.try_get::<Option<String>, _>("category_name")?,
             "name": pr.try_get::<String, _>("name")?,
             "sku": pr.try_get::<Option<String>, _>("sku")?,
             "product_type": pr.try_get::<String, _>("product_type")?,
@@ -830,7 +851,7 @@ pub async fn finalize_sale(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let s = sqlx::query(
-        "SELECT outlet_id, status, reference_number, customer_id, total_minor, discount_minor FROM sales WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT outlet_id, status, reference_number, customer_id, subtotal_minor, discount_minor, tax_minor, total_minor FROM sales WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(ctx.tenant_id)
     .bind(sale_id)
@@ -848,8 +869,18 @@ pub async fn finalize_sale(
         .as_ref()
         .and_then(|p| p.customer_id)
         .or_else(|| s.try_get("customer_id").ok().flatten());
-    let total_minor: i64 = s.try_get("total_minor")?;
-    let discount_minor: i64 = s.try_get("discount_minor")?;
+    let subtotal_minor: i64 = s.try_get("subtotal_minor")?;
+    let discount_minor: i64 = payload
+        .as_ref()
+        .and_then(|p| p.discount_minor)
+        .unwrap_or_else(|| s.try_get("discount_minor").unwrap_or(0))
+        .max(0);
+    let tax_minor: i64 = payload
+        .as_ref()
+        .and_then(|p| p.tax_minor)
+        .unwrap_or_else(|| s.try_get("tax_minor").unwrap_or(0))
+        .max(0);
+    let total_minor: i64 = (subtotal_minor - discount_minor).max(0) + tax_minor;
 
     // Resolve outlet inventory location for stock deduction
     let loc_id_opt: Option<Uuid> = sqlx::query_scalar(
@@ -942,25 +973,30 @@ pub async fn finalize_sale(
     }
 
     sqlx::query(
-        "UPDATE sales SET status = 'finalized', customer_id = $1, finalized_at = NOW(), updated_at = NOW() WHERE id = $2",
+        "UPDATE sales SET status = 'finalized', customer_id = $1, discount_minor = $2, tax_minor = $3, total_minor = $4, finalized_at = NOW(), updated_at = NOW() WHERE id = $5",
     )
     .bind(customer_id)
+    .bind(discount_minor)
+    .bind(tax_minor)
+    .bind(total_minor)
     .bind(sale_id)
     .execute(&mut *tx)
     .await?;
 
-    // Record payment if method supplied
-    let pay_method = payload
+    // Record payment only when payment_method is explicitly supplied on finalize
+    let explicit_pay_method = payload
         .as_ref()
         .and_then(|p| p.payment_method.as_deref())
-        .unwrap_or("cash");
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
+    let pay_method = explicit_pay_method.unwrap_or("cash");
     let pay_amount = payload
         .as_ref()
         .and_then(|p| p.amount_minor)
         .unwrap_or(total_minor)
         .max(0);
 
-    if pay_amount > 0 {
+    if explicit_pay_method.is_some() && pay_amount > 0 {
         let pay_id = Uuid::now_v7();
         let pay_ref = format!(
             "PAY-{}-{}",
@@ -1055,7 +1091,6 @@ pub async fn finalize_sale(
         let rev_acc: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM accounts WHERE tenant_id = $1 AND code = '4000' LIMIT 1",
         )
-        .bind(ctx.tenant_id)
         .bind(ctx.tenant_id)
         .fetch_optional(&mut *tx)
         .await?;
@@ -1170,7 +1205,57 @@ pub async fn show_receipt(
     .bind(sale_id)
     .fetch_optional(&mut *tx)
     .await?;
+
+    let outlet_id: Option<Uuid> = sale["outlet_id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let cashier_id: Option<Uuid> = sale["cashier_user_id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
+
+    let tenant_name: Option<String> = sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1 LIMIT 1")
+        .bind(ctx.tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+    let outlet_row = if let Some(oid) = outlet_id {
+        sqlx::query("SELECT name, address, phone_number FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1")
+            .bind(ctx.tenant_id)
+            .bind(oid)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        None
+    };
+
+    let cashier_name: Option<String> = if let Some(cid) = cashier_id {
+        sqlx::query_scalar("SELECT name FROM users WHERE id = $1 LIMIT 1")
+            .bind(cid)
+            .fetch_optional(&mut *tx)
+            .await?
+    } else {
+        None
+    };
+
+    let payment_rows = sqlx::query(
+        "SELECT method, amount_minor, status, succeeded_at FROM payments WHERE tenant_id = $1 AND sale_id = $2 ORDER BY created_at ASC",
+    )
+    .bind(ctx.tenant_id)
+    .bind(sale_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
     tx.commit().await?;
+
+    let receipt_number = rcp
+        .as_ref()
+        .and_then(|r| r.try_get::<String, _>("receipt_number").ok())
+        .unwrap_or_else(|| format!("RCP-{}", sale["reference_number"].as_str().unwrap_or("000")));
+    let issued_at = rcp
+        .as_ref()
+        .and_then(|r| r.try_get::<Option<DateTime<Utc>>, _>("issued_at").ok().flatten())
+        .map(|d| d.to_rfc3339())
+        .or_else(|| sale["finalized_at"].as_str().map(str::to_string));
+    let reprint_count = rcp
+        .as_ref()
+        .and_then(|r| r.try_get::<i32, _>("reprint_count").ok())
+        .unwrap_or(0);
 
     let rcp_json = rcp
         .map(|r| {
@@ -1186,8 +1271,69 @@ pub async fn show_receipt(
         })
         .unwrap_or(Value::Null);
 
+    let receipt_items: Vec<Value> = sale["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|it| {
+            json!({
+                "name": it["product_name_snapshot"].as_str().unwrap_or("Item"),
+                "variant_name": it["variant_name_snapshot"].clone(),
+                "quantity": it["quantity"].clone(),
+                "unit_price_minor": it["unit_price_minor"].clone(),
+                "discount_minor": it["discount_minor"].clone(),
+                "subtotal_minor": it["subtotal_minor"].clone(),
+                "notes": it["notes"].clone(),
+            })
+        })
+        .collect();
+
+    let total_minor = sale["total_minor"].as_i64().unwrap_or(0);
+    let payments: Vec<Value> = payment_rows
+        .into_iter()
+        .map(|pr| {
+            let amt = pr.try_get::<i64, _>("amount_minor").unwrap_or(0);
+            let paid_at: Option<DateTime<Utc>> = pr.try_get("succeeded_at").ok().flatten();
+            let method = pr.try_get::<String, _>("method").unwrap_or_else(|_| "cash".to_string());
+            let change = if method == "cash" && amt > total_minor { amt - total_minor } else { 0 };
+            json!({
+                "method": method,
+                "amount_minor": amt,
+                "status": pr.try_get::<String, _>("status").unwrap_or_else(|_| "succeeded".to_string()),
+                "paid_at": paid_at.map(|d| d.to_rfc3339()),
+                "change_minor": change,
+            })
+        })
+        .collect();
+
+    let sale_status = sale["status"].as_str().unwrap_or("finalized");
     Ok(ApiResponse::ok(
         json!({
+            "receipt_number": receipt_number,
+            "sale_reference_number": sale["reference_number"].as_str().unwrap_or(""),
+            "issued_at": issued_at,
+            "reprint_count": reprint_count,
+            "business": {
+                "name": tenant_name.unwrap_or_else(|| "SeWaroeng".to_string()),
+            },
+            "outlet": {
+                "name": outlet_row.as_ref().and_then(|o| o.try_get::<String, _>("name").ok()).unwrap_or_else(|| "Cabang Utama".to_string()),
+                "address": outlet_row.as_ref().and_then(|o| o.try_get::<Option<String>, _>("address").ok().flatten()),
+                "phone": outlet_row.as_ref().and_then(|o| o.try_get::<Option<String>, _>("phone_number").ok().flatten()),
+            },
+            "cashier_name": cashier_name.unwrap_or_else(|| "Kasir".to_string()),
+            "customer": sale["customer"].clone(),
+            "items": receipt_items,
+            "pricing": {
+                "subtotal_minor": sale["subtotal_minor"].clone(),
+                "discount_minor": sale["discount_minor"].clone(),
+                "tax_minor": sale["tax_minor"].clone(),
+                "total_minor": sale["total_minor"].clone(),
+            },
+            "payments": payments,
+            "status": sale_status,
+            "is_cancelled": sale_status == "cancelled",
             "receipt": rcp_json,
             "sale": sale,
         }),

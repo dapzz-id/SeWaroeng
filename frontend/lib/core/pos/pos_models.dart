@@ -78,9 +78,9 @@ class PosCatalogCategory {
 
   factory PosCatalogCategory.fromJson(Map<String, dynamic> json) {
     return PosCatalogCategory(
-      id: json['id'] as String,
-      name: json['name'] as String,
-      slug: json['slug'] as String,
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      slug: (json['slug'] as String?) ?? '',
     );
   }
 }
@@ -123,13 +123,28 @@ class PosCatalogVariant {
   bool get hasPrice => resolvedPrice != null && resolvedPrice!.amount > 0;
 
   factory PosCatalogVariant.fromJson(Map<String, dynamic> json) {
+    final vid = json['id'] as String? ?? '';
+    PosCatalogPrice? priceObj;
+    if (json['resolved_price'] is Map<String, dynamic>) {
+      priceObj = PosCatalogPrice.fromJson(
+        json['resolved_price'] as Map<String, dynamic>,
+      );
+    } else if (json['price_minor'] is num || json['price'] is num) {
+      final rawAmt = (json['price_minor'] as num?) ?? (json['price'] as num?);
+      if (rawAmt != null) {
+        priceObj = PosCatalogPrice(
+          priceId: (json['price_id'] as String?) ?? vid,
+          amount: rawAmt.toInt(),
+          currency: (json['currency'] as String?) ?? 'IDR',
+        );
+      }
+    }
+
     return PosCatalogVariant(
-      id: json['id'] as String,
-      name: json['name'] as String,
+      id: vid,
+      name: json['name'] as String? ?? '',
       sku: (json['sku'] as String?) ?? '',
-      resolvedPrice: json['resolved_price'] != null
-          ? PosCatalogPrice.fromJson(json['resolved_price'] as Map<String, dynamic>)
-          : null,
+      resolvedPrice: priceObj,
     );
   }
 }

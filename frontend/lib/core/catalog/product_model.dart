@@ -167,16 +167,24 @@ class ProductVariantModel {
   });
 
   factory ProductVariantModel.fromJson(Map<String, dynamic> json) {
+    final vid = json['id'] as String? ?? '';
+    final tenantId = json['tenant_id'] as String? ?? '';
     PriceModel? resolvedPrice;
-    if (json['price'] != null) {
-      resolvedPrice = PriceModel.fromJson(
-        json['price'] as Map<String, dynamic>,
+    final rawPrice = json['price'];
+    if (rawPrice is Map<String, dynamic>) {
+      resolvedPrice = PriceModel.fromJson(rawPrice);
+    } else if (rawPrice is num) {
+      resolvedPrice = PriceModel(
+        id: (json['price_id'] as String?) ?? vid,
+        tenantId: tenantId,
+        variantId: vid,
+        amount: rawPrice.toInt(),
       );
     }
 
     return ProductVariantModel(
-      id: json['id'] as String,
-      tenantId: json['tenant_id'] as String? ?? '',
+      id: vid,
+      tenantId: tenantId,
       productId: json['product_id'] as String? ?? '',
       name: json['name'] as String? ?? '',
       sku: json['sku'] as String?,
@@ -276,25 +284,45 @@ class ProductModel {
       (defaultVariant != null && defaultVariant!.prices.isNotEmpty);
 
   factory ProductModel.fromJson(Map<String, dynamic> json) {
+    final pid = json['id'] as String? ?? '';
+    final tenantId = json['tenant_id'] as String? ?? '';
     PriceModel? resolvedPrice;
-    if (json['price'] != null) {
-      resolvedPrice = PriceModel.fromJson(
-        json['price'] as Map<String, dynamic>,
+    final rawPrice = json['price'];
+    if (rawPrice is Map<String, dynamic>) {
+      resolvedPrice = PriceModel.fromJson(rawPrice);
+    } else if (rawPrice is num) {
+      resolvedPrice = PriceModel(
+        id: pid,
+        tenantId: tenantId,
+        variantId: pid,
+        amount: rawPrice.toInt(),
+      );
+    }
+
+    CategoryModel? resolvedCategory;
+    if (json['category'] is Map<String, dynamic>) {
+      resolvedCategory = CategoryModel.fromJson(
+        json['category'] as Map<String, dynamic>,
+      );
+    } else if (json['category_id'] != null && json['category_name'] != null) {
+      resolvedCategory = CategoryModel(
+        id: json['category_id'] as String,
+        tenantId: tenantId,
+        name: json['category_name'] as String,
+        slug: (json['category_slug'] as String?) ?? '',
       );
     }
 
     return ProductModel(
-      id: json['id'] as String,
-      tenantId: json['tenant_id'] as String? ?? '',
+      id: pid,
+      tenantId: tenantId,
       categoryId: json['category_id'] as String?,
       name: json['name'] as String? ?? '',
       slug: json['slug'] as String? ?? '',
       description: json['description'] as String?,
       productType: json['product_type'] as String? ?? 'product',
       status: json['status'] as String? ?? 'active',
-      category: json['category'] != null
-          ? CategoryModel.fromJson(json['category'] as Map<String, dynamic>)
-          : null,
+      category: resolvedCategory,
       variants:
           (json['variants'] as List<dynamic>?)
               ?.map(

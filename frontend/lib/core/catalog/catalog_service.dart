@@ -238,15 +238,27 @@ class CatalogService extends ChangeNotifier {
       final response = await apiClient.get<dynamic>(uri);
 
       if (response.isSuccess && response.data != null) {
-        final Map<String, dynamic> data =
-            response.data is Map && response.data['data'] != null
-            ? response.data['data'] as Map<String, dynamic>
-            : response.data as Map<String, dynamic>;
-        final items = data['items'] as List<dynamic>? ?? [];
-        final pagination = data['pagination'] as Map<String, dynamic>? ?? {};
+        final dynamic raw = response.data;
+        List<dynamic> items = const [];
+        Map<String, dynamic> pagination = const {};
+
+        if (raw is List) {
+          items = raw;
+        } else if (raw is Map<String, dynamic>) {
+          final dynamic inner = raw['data'] is Map<String, dynamic> ? raw['data'] : raw;
+          if (inner is Map<String, dynamic>) {
+            items = (inner['items'] as List<dynamic>?) ??
+                (inner['data'] as List<dynamic>?) ??
+                const [];
+            pagination = (inner['pagination'] as Map<String, dynamic>?) ?? const {};
+          } else if (inner is List) {
+            items = inner;
+          }
+        }
 
         _products = items
-            .map((item) => ProductModel.fromJson(item as Map<String, dynamic>))
+            .whereType<Map<String, dynamic>>()
+            .map(ProductModel.fromJson)
             .toList();
         _totalProducts =
             (pagination['total'] as num?)?.toInt() ?? _products.length;

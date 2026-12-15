@@ -62,7 +62,7 @@ pub struct CreateBookingRequest {
     pub outlet_id: Uuid,
     pub table_id: Option<Uuid>,
     pub customer_id: Option<Uuid>,
-    pub customer_name: String,
+    pub customer_name: Option<String>,
     pub customer_contact: Option<String>,
     pub party_size: Option<i32>,
     pub starts_at: DateTime<Utc>,
@@ -99,7 +99,9 @@ pub struct UpdateOrderStatusRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct ConvertOrderToSaleRequest {
-    pub order_id: Uuid,
+    pub outlet_id: Option<Uuid>,
+    pub order_id: Option<Uuid>,
+    pub order_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -859,6 +861,13 @@ pub async fn create_booking(
 
     let id = Uuid::now_v7();
     let code = format!("BKG-{}", &id.to_string()[..8].to_uppercase());
+    let customer_name = payload
+        .customer_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Tamu Reservasi")
+        .to_string();
     let party_size = payload.party_size.unwrap_or(2).max(1);
     let ends_at = payload
         .ends_at
@@ -881,7 +890,7 @@ pub async fn create_booking(
     .bind(payload.table_id)
     .bind(payload.customer_id)
     .bind(&code)
-    .bind(payload.customer_name.trim())
+    .bind(&customer_name)
     .bind(payload.customer_contact.as_deref())
     .bind(party_size)
     .bind(payload.starts_at)
@@ -897,7 +906,7 @@ pub async fn create_booking(
             "booking_code": code,
             "outlet_id": payload.outlet_id,
             "table_id": payload.table_id,
-            "customer_name": payload.customer_name.trim(),
+            "customer_name": customer_name,
             "party_size": party_size,
             "starts_at": payload.starts_at.to_rfc3339(),
             "ends_at": ends_at.to_rfc3339(),
@@ -1110,7 +1119,7 @@ pub async fn list_orders(
     let rows = sqlx::query(
         r#"
         SELECT o.id, o.outlet_id, o.table_id, t.name AS table_name, o.sale_id,
-               o.order_number, o.customer_name_snapshot, o.status,
+               o.order_number, o.customer_name_snapshot, o.customer_notes, o.status,
                o.subtotal_minor, o.discount_minor, o.tax_minor, o.total_minor,
                o.source, o.created_at
         FROM orders o
@@ -1127,30 +1136,75 @@ pub async fn list_orders(
     .bind(query.status.as_deref())
     .fetch_all(&mut *tx)
     .await?;
-    tx.commit().await?;
 
-    let list: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            let created: Option<DateTime<Utc>> = r.try_get("created_at").ok();
-            json!({
-                "id": r.try_get::<Uuid, _>("id").ok(),
-                "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
-                "table_id": r.try_get::<Option<Uuid>, _>("table_id").ok().flatten(),
-                "table_name": r.try_get::<Option<String>, _>("table_name").ok().flatten(),
-                "sale_id": r.try_get::<Option<Uuid>, _>("sale_id").ok().flatten(),
-                "order_number": r.try_get::<String, _>("order_number").ok(),
-                "customer_name": r.try_get::<Option<String>, _>("customer_name_snapshot").ok().flatten(),
-                "status": r.try_get::<String, _>("status").ok(),
-                "subtotal_minor": r.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
-                "discount_minor": r.try_get::<i64, _>("discount_minor").unwrap_or(0),
-                "tax_minor": r.try_get::<i64, _>("tax_minor").unwrap_or(0),
-                "total_minor": r.try_get::<i64, _>("total_minor").unwrap_or(0),
-                "source": r.try_get::<String, _>("source").ok(),
-                "created_at": created.map(|d| d.to_rfc3339()),
+    let mut list = Vec::with_capacity(rows.len());
+    for r in rows {
+        let oid: Uuid = r.try_get("id")?;
+        let tid: Option<Uuid> = r.try_get("table_id")?;
+        let tname: Option<String> = r.try_get("table_name")?;
+        let created: Option<DateTime<Utc>> = r.try_get("created_at").ok();
+
+        let item_rows = sqlx::query(
+            r#"
+            SELECT id, product_variant_id, product_name_snapshot, variant_name_snapshot,
+                   quantity, unit_price_minor, subtotal_minor, notes, selected_modifiers
+            FROM order_items
+            WHERE tenant_id = $1 AND order_id = $2
+            ORDER BY created_at ASC
+            "#,
+        )
+        .bind(ctx.tenant_id)
+        .bind(oid)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let items: Vec<Value> = item_rows
+            .into_iter()
+            .map(|ir| {
+                let sel_mods = ir.try_get::<Option<Value>, _>("selected_modifiers").ok().flatten();
+                let modifiers = sel_mods.clone().unwrap_or_else(|| json!([]));
+                json!({
+                    "id": ir.try_get::<Uuid, _>("id").ok(),
+                    "product_variant_id": ir.try_get::<Uuid, _>("product_variant_id").ok(),
+                    "product_name": ir.try_get::<String, _>("product_name_snapshot").ok(),
+                    "variant_name": ir.try_get::<String, _>("variant_name_snapshot").ok(),
+                    "quantity": ir.try_get::<i32, _>("quantity").unwrap_or(1),
+                    "unit_price_minor": ir.try_get::<i64, _>("unit_price_minor").unwrap_or(0),
+                    "subtotal_minor": ir.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
+                    "notes": ir.try_get::<Option<String>, _>("notes").ok().flatten(),
+                    "modifiers": modifiers,
+                    "selected_modifiers": sel_mods,
+                })
             })
-        })
-        .collect();
+            .collect();
+
+        let table_obj = match (tid, tname.as_ref()) {
+            (Some(id), Some(name)) => json!({ "id": id, "name": name }),
+            _ => Value::Null,
+        };
+
+        list.push(json!({
+            "id": oid,
+            "tenant_id": ctx.tenant_id,
+            "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
+            "table_id": tid,
+            "table_name": tname,
+            "table": table_obj,
+            "sale_id": r.try_get::<Option<Uuid>, _>("sale_id").ok().flatten(),
+            "order_number": r.try_get::<String, _>("order_number").ok(),
+            "customer_name": r.try_get::<Option<String>, _>("customer_name_snapshot").ok().flatten(),
+            "customer_notes": r.try_get::<Option<String>, _>("customer_notes").ok().flatten(),
+            "status": r.try_get::<String, _>("status").ok(),
+            "subtotal_minor": r.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
+            "discount_minor": r.try_get::<i64, _>("discount_minor").unwrap_or(0),
+            "tax_minor": r.try_get::<i64, _>("tax_minor").unwrap_or(0),
+            "total_minor": r.try_get::<i64, _>("total_minor").unwrap_or(0),
+            "source": r.try_get::<String, _>("source").ok(),
+            "items": items,
+            "created_at": created.map(|d| d.to_rfc3339()),
+        }));
+    }
+    tx.commit().await?;
 
     Ok(ApiResponse::ok(list, None))
 }
@@ -1279,37 +1333,83 @@ pub async fn convert_order_to_sale(
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("order.manage")?;
 
+    let mut target_ids: Vec<Uuid> = Vec::new();
+    if let Some(list) = payload.order_ids.as_ref() {
+        target_ids.extend(list.iter().copied());
+    }
+    if let Some(single) = payload.order_id {
+        if !target_ids.contains(&single) {
+            target_ids.push(single);
+        }
+    }
+    if target_ids.is_empty() {
+        return Err(AppError::validation_field(
+            "order_ids",
+            "Minimal satu ID pesanan wajib dikirim.",
+        ));
+    }
+
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let ord = sqlx::query(
+    let order_rows = sqlx::query(
         r#"
         SELECT id, outlet_id, customer_id, sale_id, order_number,
                subtotal_minor, discount_minor, tax_minor, total_minor, customer_notes
         FROM orders
-        WHERE tenant_id = $1 AND id = $2
+        WHERE tenant_id = $1 AND id = ANY($2::uuid[])
         FOR UPDATE
         "#,
     )
     .bind(ctx.tenant_id)
-    .bind(payload.order_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::not_found("Order not found.", "ORDER_NOT_FOUND"))?;
+    .bind(&target_ids)
+    .fetch_all(&mut *tx)
+    .await?;
 
-    if let Some(existing_sale_id) = ord.try_get::<Option<Uuid>, _>("sale_id")? {
-        tx.commit().await?;
-        return Ok(ApiResponse::ok(
-            json!({ "order_id": payload.order_id, "sale_id": existing_sale_id, "already_converted": true }),
-            Some("Order was already converted to a sale."),
-        ));
+    if order_rows.is_empty() {
+        return Err(AppError::not_found("Order not found.", "ORDER_NOT_FOUND"));
     }
 
-    let outlet_id: Uuid = ord.try_get("outlet_id")?;
-    let customer_id: Option<Uuid> = ord.try_get("customer_id")?;
-    let subtotal: i64 = ord.try_get("subtotal_minor")?;
-    let discount: i64 = ord.try_get("discount_minor")?;
-    let tax: i64 = ord.try_get("tax_minor")?;
-    let total: i64 = ord.try_get("total_minor")?;
-    let notes: Option<String> = ord.try_get("customer_notes")?;
+    // If single order already converted, return existing sale cleanly
+    if order_rows.len() == 1 {
+        if let Some(existing_sale_id) = order_rows[0].try_get::<Option<Uuid>, _>("sale_id")? {
+            tx.commit().await?;
+            return Ok(ApiResponse::ok(
+                json!({
+                    "order_id": order_rows[0].try_get::<Uuid, _>("id")?,
+                    "sale": { "id": existing_sale_id, "status": "open" },
+                    "sale_id": existing_sale_id,
+                    "already_converted": true,
+                }),
+                Some("Order was already converted to a sale."),
+            ));
+        }
+    }
+
+    let outlet_id: Uuid = payload
+        .outlet_id
+        .unwrap_or(order_rows[0].try_get::<Uuid, _>("outlet_id")?);
+    let customer_id: Option<Uuid> = order_rows
+        .iter()
+        .find_map(|r| r.try_get::<Option<Uuid>, _>("customer_id").ok().flatten());
+    let mut subtotal = 0_i64;
+    let mut discount = 0_i64;
+    let mut tax = 0_i64;
+    let mut notes_parts = Vec::new();
+    for r in &order_rows {
+        subtotal += r.try_get::<i64, _>("subtotal_minor").unwrap_or(0);
+        discount += r.try_get::<i64, _>("discount_minor").unwrap_or(0);
+        tax += r.try_get::<i64, _>("tax_minor").unwrap_or(0);
+        if let Ok(Some(n)) = r.try_get::<Option<String>, _>("customer_notes") {
+            if !n.trim().is_empty() {
+                notes_parts.push(n);
+            }
+        }
+    }
+    let total = (subtotal - discount).max(0) + tax;
+    let notes = if notes_parts.is_empty() {
+        None
+    } else {
+        Some(notes_parts.join("; "))
+    };
 
     let sale_id = Uuid::now_v7();
     let sale_ref = format!("SALE-{}", &sale_id.to_string()[..8].to_uppercase());
@@ -1337,53 +1437,56 @@ pub async fn convert_order_to_sale(
     .execute(&mut *tx)
     .await?;
 
-    let item_rows = sqlx::query(
-        r#"
-        SELECT product_variant_id, product_name_snapshot, variant_name_snapshot,
-               quantity, unit_price_minor, subtotal_minor, notes
-        FROM order_items
-        WHERE tenant_id = $1 AND order_id = $2
-        "#,
-    )
-    .bind(ctx.tenant_id)
-    .bind(payload.order_id)
-    .fetch_all(&mut *tx)
-    .await?;
-
-    for item in item_rows {
-        let qty: i32 = item.try_get("quantity")?;
-        let unit_price: i64 = item.try_get("unit_price_minor")?;
-        let line_sub: i64 = item.try_get("subtotal_minor")?;
-        sqlx::query(
+    for ord in &order_rows {
+        let oid: Uuid = ord.try_get("id")?;
+        let item_rows = sqlx::query(
             r#"
-            INSERT INTO sale_items (
-                id, tenant_id, sale_id, product_variant_id, product_name_snapshot,
-                variant_name_snapshot, quantity, unit_price_minor, subtotal_minor,
-                discount_minor, total_minor, notes, created_at, updated_at
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $9, $10, NOW(), NOW())
+            SELECT product_variant_id, product_name_snapshot, variant_name_snapshot,
+                   quantity, unit_price_minor, subtotal_minor, notes
+            FROM order_items
+            WHERE tenant_id = $1 AND order_id = $2
             "#,
         )
-        .bind(Uuid::now_v7())
         .bind(ctx.tenant_id)
-        .bind(sale_id)
-        .bind(item.try_get::<Uuid, _>("product_variant_id")?)
-        .bind(item.try_get::<String, _>("product_name_snapshot")?)
-        .bind(item.try_get::<String, _>("variant_name_snapshot")?)
-        .bind(rust_decimal::Decimal::from(qty))
-        .bind(unit_price)
-        .bind(line_sub)
-        .bind(item.try_get::<Option<String>, _>("notes")?)
-        .execute(&mut *tx)
+        .bind(oid)
+        .fetch_all(&mut *tx)
         .await?;
-    }
 
-    sqlx::query("UPDATE orders SET sale_id = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2")
-        .bind(ctx.tenant_id)
-        .bind(payload.order_id)
-        .bind(sale_id)
-        .execute(&mut *tx)
-        .await?;
+        for item in item_rows {
+            let qty: i32 = item.try_get("quantity")?;
+            let unit_price: i64 = item.try_get("unit_price_minor")?;
+            let line_sub: i64 = item.try_get("subtotal_minor")?;
+            sqlx::query(
+                r#"
+                INSERT INTO sale_items (
+                    id, tenant_id, sale_id, product_variant_id, product_name_snapshot,
+                    variant_name_snapshot, quantity, unit_price_minor, subtotal_minor,
+                    discount_minor, total_minor, notes, created_at, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $9, $10, NOW(), NOW())
+                "#,
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(sale_id)
+            .bind(item.try_get::<Uuid, _>("product_variant_id")?)
+            .bind(item.try_get::<String, _>("product_name_snapshot")?)
+            .bind(item.try_get::<String, _>("variant_name_snapshot")?)
+            .bind(rust_decimal::Decimal::from(qty))
+            .bind(unit_price)
+            .bind(line_sub)
+            .bind(item.try_get::<Option<String>, _>("notes")?)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query("UPDATE orders SET status = 'converted', sale_id = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2")
+            .bind(ctx.tenant_id)
+            .bind(oid)
+            .bind(sale_id)
+            .execute(&mut *tx)
+            .await?;
+    }
 
     write_audit_log(
         &mut tx,
@@ -1391,9 +1494,9 @@ pub async fn convert_order_to_sale(
         Some(auth.user_id),
         "order.converted_to_sale",
         "Order",
-        Some(payload.order_id),
+        target_ids.first().copied(),
         None,
-        Some(json!({ "sale_id": sale_id, "reference_number": sale_ref })),
+        Some(json!({ "sale_id": sale_id, "reference_number": sale_ref, "order_count": order_rows.len() })),
         auth.request_id.as_deref(),
         auth.client_ip.as_deref(),
         auth.user_agent.as_deref(),
@@ -1403,7 +1506,12 @@ pub async fn convert_order_to_sale(
 
     Ok(ApiResponse::success(
         json!({
-            "order_id": payload.order_id,
+            "order_id": target_ids.first().copied(),
+            "sale": {
+                "id": sale_id,
+                "reference_number": sale_ref,
+                "status": "open",
+            },
             "sale_id": sale_id,
             "reference_number": sale_ref,
             "status": "open",

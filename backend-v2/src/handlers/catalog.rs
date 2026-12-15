@@ -13,7 +13,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::Row;
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -34,8 +34,20 @@ pub struct UpdateCategoryRequest {
 #[derive(Debug, Deserialize)]
 pub struct ProductListQuery {
     pub category_id: Option<Uuid>,
+    pub outlet_id: Option<Uuid>,
+    pub status: Option<String>,
     pub search: Option<String>,
+    pub page: Option<i64>,
     pub per_page: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProductVariantInput {
+    pub name: String,
+    pub sku: Option<String>,
+    pub barcode: Option<String>,
+    pub price: Option<i64>,
+    pub is_default: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +55,7 @@ pub struct CreateProductRequest {
     pub category_id: Option<Uuid>,
     pub name: String,
     pub sku: Option<String>,
+    pub barcode: Option<String>,
     pub description: Option<String>,
     pub product_type: Option<String>,
     pub status: Option<String>,
@@ -50,6 +63,8 @@ pub struct CreateProductRequest {
     pub price: Option<i64>,
     pub base_unit: Option<String>,
     pub track_inventory: Option<bool>,
+    pub variants: Option<Vec<CreateProductVariantInput>>,
+    pub modifier_group_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +75,7 @@ pub struct UpdateProductRequest {
     pub description: Option<String>,
     pub status: Option<String>,
     pub sort_order: Option<i32>,
+    pub modifier_group_ids: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +343,225 @@ pub async fn update_category(
     ))
 }
 
+async fn load_formatted_product(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    product_id: Uuid,
+    outlet_id: Option<Uuid>,
+) -> Result<Value, AppError> {
+    let row = sqlx::query(
+        r#"
+        SELECT p.id, p.tenant_id, p.category_id, c.name AS category_name, c.slug AS category_slug,
+               c.status AS category_status, p.name, p.slug, p.sku, p.description, p.product_type,
+               p.status, p.sort_order
+        FROM products p
+        LEFT JOIN categories c ON c.id = p.category_id AND c.tenant_id = p.tenant_id
+        WHERE p.tenant_id = $1 AND p.id = $2
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(product_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Product not found.", "PRODUCT_NOT_FOUND"))?;
+
+    let avail_rows = sqlx::query(
+        r#"
+        SELECT id, tenant_id, product_id, outlet_id, is_available
+        FROM product_outlet_availabilities
+        WHERE tenant_id = $1 AND product_id = $2
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(product_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut is_available_for_outlet = true;
+    let availabilities: Vec<Value> = avail_rows
+        .into_iter()
+        .map(|ar| {
+            let oid: Uuid = ar.try_get("outlet_id").unwrap_or_default();
+            let avail: bool = ar.try_get("is_available").unwrap_or(true);
+            if outlet_id == Some(oid) {
+                is_available_for_outlet = avail;
+            }
+            json!({
+                "id": ar.try_get::<Uuid, _>("id").ok(),
+                "tenant_id": ar.try_get::<Uuid, _>("tenant_id").ok(),
+                "product_id": ar.try_get::<Uuid, _>("product_id").ok(),
+                "outlet_id": oid,
+                "is_available": avail,
+            })
+        })
+        .collect();
+
+    let variant_rows = sqlx::query(
+        r#"
+        SELECT id, tenant_id, product_id, name, sku, status, is_default, sort_order
+        FROM product_variants
+        WHERE tenant_id = $1 AND product_id = $2
+        ORDER BY is_default DESC, sort_order ASC, name ASC
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(product_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let mut variants = Vec::with_capacity(variant_rows.len());
+    let mut default_price_obj: Option<Value> = None;
+
+    for vr in variant_rows {
+        let vid: Uuid = vr.try_get("id")?;
+        let is_default: bool = vr.try_get("is_default").unwrap_or(false);
+
+        let price_rows = sqlx::query(
+            r#"
+            SELECT id, tenant_id, variant_id, outlet_id, amount, currency,
+                   effective_from, effective_until, is_active
+            FROM prices
+            WHERE tenant_id = $1 AND variant_id = $2 AND is_active = true
+            ORDER BY CASE WHEN ($3::uuid IS NOT NULL AND outlet_id = $3::uuid) THEN 0
+                          WHEN outlet_id IS NULL THEN 1
+                          ELSE 2 END,
+                     effective_from DESC
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(vid)
+        .bind(outlet_id)
+        .fetch_all(&mut **tx)
+        .await?;
+
+        let prices: Vec<Value> = price_rows
+            .into_iter()
+            .map(|pr| {
+                let ef: Option<chrono::DateTime<chrono::Utc>> =
+                    pr.try_get("effective_from").ok();
+                let eu: Option<chrono::DateTime<chrono::Utc>> =
+                    pr.try_get("effective_until").ok().flatten();
+                json!({
+                    "id": pr.try_get::<Uuid, _>("id").ok(),
+                    "tenant_id": pr.try_get::<Uuid, _>("tenant_id").ok(),
+                    "variant_id": pr.try_get::<Uuid, _>("variant_id").ok(),
+                    "outlet_id": pr.try_get::<Option<Uuid>, _>("outlet_id").ok().flatten(),
+                    "amount": pr.try_get::<i64, _>("amount").unwrap_or(0),
+                    "currency": pr.try_get::<String, _>("currency").unwrap_or_else(|_| "IDR".to_string()),
+                    "effective_from": ef.map(|d| d.to_rfc3339()),
+                    "effective_until": eu.map(|d| d.to_rfc3339()),
+                    "is_active": pr.try_get::<bool, _>("is_active").unwrap_or(true),
+                })
+            })
+            .collect();
+
+        let active_price = prices.first().cloned();
+        if (is_default || default_price_obj.is_none()) && active_price.is_some() {
+            default_price_obj = active_price.clone();
+        }
+
+        let barcode_rows = sqlx::query(
+            "SELECT id, tenant_id, variant_id, barcode, type FROM product_barcodes WHERE tenant_id = $1 AND variant_id = $2",
+        )
+        .bind(tenant_id)
+        .bind(vid)
+        .fetch_all(&mut **tx)
+        .await?;
+
+        let barcodes: Vec<Value> = barcode_rows
+            .into_iter()
+            .map(|br| {
+                json!({
+                    "id": br.try_get::<Uuid, _>("id").ok(),
+                    "tenant_id": br.try_get::<Uuid, _>("tenant_id").ok(),
+                    "variant_id": br.try_get::<Uuid, _>("variant_id").ok(),
+                    "barcode": br.try_get::<String, _>("barcode").ok(),
+                    "type": br.try_get::<String, _>("type").unwrap_or_else(|_| "code128".to_string()),
+                })
+            })
+            .collect();
+
+        variants.push(json!({
+            "id": vid,
+            "tenant_id": tenant_id,
+            "product_id": product_id,
+            "name": vr.try_get::<String, _>("name").ok(),
+            "sku": vr.try_get::<Option<String>, _>("sku").ok().flatten(),
+            "status": vr.try_get::<String, _>("status").ok(),
+            "is_default": is_default,
+            "sort_order": vr.try_get::<i32, _>("sort_order").unwrap_or(0),
+            "price": active_price,
+            "prices": prices,
+            "barcodes": barcodes,
+        }));
+    }
+
+    let mg_rows = sqlx::query(
+        r#"
+        SELECT mg.id, mg.tenant_id, mg.name, mg.selection_mode, mg.min_selection,
+               mg.max_selection, mg.is_required, mg.status
+        FROM product_modifier_groups pmg
+        INNER JOIN modifier_groups mg ON mg.id = pmg.modifier_group_id AND mg.tenant_id = pmg.tenant_id
+        WHERE pmg.tenant_id = $1 AND pmg.product_id = $2
+        ORDER BY pmg.sort_order ASC
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(product_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    let modifier_groups: Vec<Value> = mg_rows
+        .into_iter()
+        .map(|mg| {
+            json!({
+                "id": mg.try_get::<Uuid, _>("id").ok(),
+                "tenant_id": mg.try_get::<Uuid, _>("tenant_id").ok(),
+                "name": mg.try_get::<String, _>("name").ok(),
+                "selection_mode": mg.try_get::<String, _>("selection_mode").ok(),
+                "min_selection": mg.try_get::<i32, _>("min_selection").unwrap_or(0),
+                "max_selection": mg.try_get::<i32, _>("max_selection").unwrap_or(1),
+                "is_required": mg.try_get::<bool, _>("is_required").unwrap_or(false),
+                "status": mg.try_get::<String, _>("status").ok(),
+            })
+        })
+        .collect();
+
+    let cat_id: Option<Uuid> = row.try_get("category_id")?;
+    let cat_name: Option<String> = row.try_get("category_name")?;
+    let category_json = match (cat_id, cat_name.as_ref()) {
+        (Some(cid), Some(cname)) => json!({
+            "id": cid,
+            "tenant_id": tenant_id,
+            "name": cname,
+            "slug": row.try_get::<Option<String>, _>("category_slug")?.unwrap_or_default(),
+            "status": row.try_get::<Option<String>, _>("category_status")?.unwrap_or_else(|| "active".to_string()),
+        }),
+        _ => Value::Null,
+    };
+
+    Ok(json!({
+        "id": product_id,
+        "tenant_id": tenant_id,
+        "category_id": cat_id,
+        "category_name": cat_name,
+        "category": category_json,
+        "name": row.try_get::<String, _>("name")?,
+        "slug": row.try_get::<Option<String>, _>("slug")?.unwrap_or_default(),
+        "sku": row.try_get::<Option<String>, _>("sku")?,
+        "description": row.try_get::<Option<String>, _>("description")?,
+        "product_type": row.try_get::<String, _>("product_type")?,
+        "status": row.try_get::<String, _>("status")?,
+        "sort_order": row.try_get::<i32, _>("sort_order")?,
+        "is_available": is_available_for_outlet,
+        "price": default_price_obj,
+        "variants": variants,
+        "availabilities": availabilities,
+        "modifier_groups": modifier_groups,
+    }))
+}
+
 pub async fn list_products(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -337,6 +572,8 @@ pub async fn list_products(
     ctx.require_permission("catalog.view")?;
 
     let limit = query.per_page.unwrap_or(50).clamp(1, 200);
+    let page = query.page.unwrap_or(1).max(1);
+    let offset = (page - 1) * limit;
     let search_pattern = query
         .search
         .as_deref()
@@ -346,82 +583,63 @@ pub async fn list_products(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
 
-    let rows = sqlx::query(
+    let total: i64 = sqlx::query_scalar(
         r#"
-        SELECT p.id, p.category_id, c.name AS category_name, p.name, p.slug, p.sku,
-               p.description, p.product_type, p.status, p.sort_order
+        SELECT COUNT(*)
         FROM products p
-        LEFT JOIN categories c ON c.id = p.category_id AND c.tenant_id = p.tenant_id
         WHERE p.tenant_id = $1
           AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
-          AND ($3::text IS NULL OR LOWER(p.name) LIKE $3::text OR LOWER(COALESCE(p.sku, '')) LIKE $3::text)
-        ORDER BY p.sort_order ASC, p.name ASC
-        LIMIT $4
+          AND ($3::text IS NULL OR p.status = $3::text)
+          AND ($4::text IS NULL OR LOWER(p.name) LIKE $4::text OR LOWER(COALESCE(p.sku, '')) LIKE $4::text)
         "#,
     )
     .bind(ctx.tenant_id)
     .bind(query.category_id)
+    .bind(query.status.as_deref())
+    .bind(&search_pattern)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT p.id
+        FROM products p
+        WHERE p.tenant_id = $1
+          AND ($2::uuid IS NULL OR p.category_id = $2::uuid)
+          AND ($3::text IS NULL OR p.status = $3::text)
+          AND ($4::text IS NULL OR LOWER(p.name) LIKE $4::text OR LOWER(COALESCE(p.sku, '')) LIKE $4::text)
+        ORDER BY p.sort_order ASC, p.name ASC
+        LIMIT $5 OFFSET $6
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.category_id)
+    .bind(query.status.as_deref())
     .bind(&search_pattern)
     .bind(limit)
+    .bind(offset)
     .fetch_all(&mut *tx)
     .await?;
 
-    let mut products = Vec::with_capacity(rows.len());
-    for row in rows {
-        let product_id: Uuid = row.try_get("id")?;
-        let variant_rows = sqlx::query(
-            r#"
-            SELECT v.id, v.name, v.sku, v.status, v.is_default, v.sort_order,
-                   (SELECT pr.amount FROM prices pr
-                    WHERE pr.tenant_id = $1 AND pr.variant_id = v.id AND pr.is_active = true
-                    ORDER BY pr.outlet_id NULLS LAST, pr.effective_from DESC LIMIT 1) AS price_amount
-            FROM product_variants v
-            WHERE v.tenant_id = $1 AND v.product_id = $2
-            ORDER BY v.sort_order ASC, v.name ASC
-            "#,
-        )
-        .bind(ctx.tenant_id)
-        .bind(product_id)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        let variants: Vec<Value> = variant_rows
-            .into_iter()
-            .map(|vr| {
-                json!({
-                    "id": vr.try_get::<Uuid, _>("id").ok(),
-                    "name": vr.try_get::<String, _>("name").ok(),
-                    "sku": vr.try_get::<Option<String>, _>("sku").ok().flatten(),
-                    "status": vr.try_get::<String, _>("status").ok(),
-                    "is_default": vr.try_get::<bool, _>("is_default").ok(),
-                    "sort_order": vr.try_get::<i32, _>("sort_order").ok(),
-                    "price": vr.try_get::<Option<i64>, _>("price_amount").ok().flatten().unwrap_or(0),
-                })
-            })
-            .collect();
-
-        products.push(json!({
-            "id": product_id,
-            "category_id": row.try_get::<Option<Uuid>, _>("category_id")?,
-            "category_name": row.try_get::<Option<String>, _>("category_name")?,
-            "name": row.try_get::<String, _>("name")?,
-            "slug": row.try_get::<Option<String>, _>("slug")?,
-            "sku": row.try_get::<Option<String>, _>("sku")?,
-            "description": row.try_get::<Option<String>, _>("description")?,
-            "product_type": row.try_get::<String, _>("product_type")?,
-            "status": row.try_get::<String, _>("status")?,
-            "sort_order": row.try_get::<i32, _>("sort_order")?,
-            "variants": variants,
-        }));
+    let mut products = Vec::with_capacity(ids.len());
+    for pid in ids {
+        products.push(load_formatted_product(&mut tx, ctx.tenant_id, pid, query.outlet_id).await?);
     }
 
     tx.commit().await?;
 
-    Ok(ApiResponse::success_with_meta(
-        products,
-        json!({ "current_page": 1, "last_page": 1, "per_page": limit }),
+    let last_page = ((total + limit - 1) / limit).max(1);
+    Ok(ApiResponse::ok(
+        json!({
+            "items": products,
+            "pagination": {
+                "total": total,
+                "per_page": limit,
+                "current_page": page,
+                "last_page": last_page,
+            },
+        }),
         None,
-        StatusCode::OK,
     ))
 }
 
@@ -440,7 +658,6 @@ pub async fn create_product(
     }
 
     let product_id = Uuid::now_v7();
-    let variant_id = Uuid::now_v7();
     let slug = format!(
         "{}-{}",
         name.to_lowercase().replace(' ', "-"),
@@ -449,7 +666,6 @@ pub async fn create_product(
     let p_type = payload.product_type.as_deref().unwrap_or("product");
     let status = payload.status.as_deref().unwrap_or("active");
     let base_unit = payload.base_unit.as_deref().unwrap_or("piece");
-    let initial_price = payload.price.unwrap_or(0).max(0);
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
 
@@ -474,75 +690,126 @@ pub async fn create_product(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO product_variants (
-            id, tenant_id, product_id, name, sku, status, is_default, sort_order, created_at, updated_at
-        )
-        VALUES ($1, $2, $3, 'Standar', $4, 'active', true, 0, NOW(), NOW())
-        "#,
-    )
-    .bind(variant_id)
-    .bind(ctx.tenant_id)
-    .bind(product_id)
-    .bind(&payload.sku)
-    .execute(&mut *tx)
-    .await?;
+    let variant_inputs = match payload.variants.as_ref() {
+        Some(list) if !list.is_empty() => list
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                (
+                    v.name.trim().to_string(),
+                    v.sku.clone(),
+                    v.barcode.clone(),
+                    v.price.unwrap_or(0).max(0),
+                    v.is_default.unwrap_or(i == 0),
+                    i as i32,
+                )
+            })
+            .collect::<Vec<_>>(),
+        _ => vec![(
+            "Standar".to_string(),
+            payload.sku.clone(),
+            payload.barcode.clone(),
+            payload.price.unwrap_or(0).max(0),
+            true,
+            0,
+        )],
+    };
 
-    sqlx::query(
-        r#"
-        INSERT INTO prices (
-            id, tenant_id, variant_id, outlet_id, amount, currency, effective_from, is_active, created_at, updated_at
-        )
-        VALUES ($1, $2, $3, NULL, $4, 'IDR', NOW(), true, NOW(), NOW())
-        "#,
-    )
-    .bind(Uuid::now_v7())
-    .bind(ctx.tenant_id)
-    .bind(variant_id)
-    .bind(initial_price)
-    .execute(&mut *tx)
-    .await?;
-
-    if payload.track_inventory.unwrap_or(true) {
+    for (vname, vsku, vbarcode, vprice, is_def, sort_idx) in variant_inputs {
+        let vid = Uuid::now_v7();
         sqlx::query(
             r#"
-            INSERT INTO inventory_items (
-                id, tenant_id, product_variant_id, sku, name, item_type, production_mode, base_unit, status, allow_negative_stock, created_at, updated_at
+            INSERT INTO product_variants (
+                id, tenant_id, product_id, name, sku, status, is_default, sort_order, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, 'sellable', 'stocked', $6, 'active', false, NOW(), NOW())
+            VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, NOW(), NOW())
+            "#,
+        )
+        .bind(vid)
+        .bind(ctx.tenant_id)
+        .bind(product_id)
+        .bind(if vname.is_empty() { "Standar" } else { &vname })
+        .bind(&vsku)
+        .bind(is_def)
+        .bind(sort_idx)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO prices (
+                id, tenant_id, variant_id, outlet_id, amount, currency, effective_from, is_active, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, NULL, $4, 'IDR', NOW(), true, NOW(), NOW())
             "#,
         )
         .bind(Uuid::now_v7())
         .bind(ctx.tenant_id)
-        .bind(variant_id)
-        .bind(&payload.sku)
-        .bind(name)
-        .bind(base_unit)
+        .bind(vid)
+        .bind(vprice)
         .execute(&mut *tx)
         .await?;
+
+        if let Some(bc) = vbarcode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            sqlx::query(
+                "INSERT INTO product_barcodes (id, tenant_id, variant_id, barcode, type, created_at, updated_at) VALUES ($1, $2, $3, $4, 'code128', NOW(), NOW()) ON CONFLICT DO NOTHING",
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(vid)
+            .bind(bc)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        if payload.track_inventory.unwrap_or(true) {
+            let item_name = if sort_idx == 0 {
+                name.to_string()
+            } else {
+                format!("{name} - {vname}")
+            };
+            sqlx::query(
+                r#"
+                INSERT INTO inventory_items (
+                    id, tenant_id, product_variant_id, sku, name, item_type, production_mode, base_unit, status, allow_negative_stock, created_at, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, 'sellable', 'stocked', $6, 'active', false, NOW(), NOW())
+                "#,
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(vid)
+            .bind(&vsku)
+            .bind(&item_name)
+            .bind(base_unit)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
 
+    if let Some(mg_ids) = payload.modifier_group_ids.as_ref() {
+        for (idx, mg_id) in mg_ids.iter().enumerate() {
+            sqlx::query(
+                r#"
+                INSERT INTO product_modifier_groups (id, tenant_id, product_id, modifier_group_id, sort_order, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+                ON CONFLICT DO NOTHING
+                "#,
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(product_id)
+            .bind(mg_id)
+            .bind(idx as i32)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let formatted = load_formatted_product(&mut tx, ctx.tenant_id, product_id, None).await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::created(
-        json!({
-            "id": product_id,
-            "category_id": payload.category_id,
-            "name": name,
-            "slug": slug,
-            "sku": payload.sku,
-            "product_type": p_type,
-            "status": status,
-            "variants": [{
-                "id": variant_id,
-                "name": "Standar",
-                "is_default": true,
-                "price": initial_price,
-            }],
-        }),
-        Some("Product created successfully."),
-    ))
+    Ok(ApiResponse::created(formatted, Some("Product created successfully.")))
 }
 
 pub async fn show_product(
@@ -555,63 +822,10 @@ pub async fn show_product(
     ctx.require_permission("catalog.view")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let row = sqlx::query(
-        r#"
-        SELECT id, category_id, name, slug, sku, description, product_type, status, sort_order
-        FROM products WHERE tenant_id = $1 AND id = $2 LIMIT 1
-        "#,
-    )
-    .bind(ctx.tenant_id)
-    .bind(product_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::not_found("Product not found.", "PRODUCT_NOT_FOUND"))?;
-
-    let variant_rows = sqlx::query(
-        r#"
-        SELECT v.id, v.name, v.sku, v.status, v.is_default,
-               (SELECT pr.amount FROM prices pr
-                WHERE pr.tenant_id = $1 AND pr.variant_id = v.id AND pr.is_active = true
-                ORDER BY pr.outlet_id NULLS LAST, pr.effective_from DESC LIMIT 1) AS price_amount
-        FROM product_variants v
-        WHERE v.tenant_id = $1 AND v.product_id = $2
-        ORDER BY v.sort_order ASC
-        "#,
-    )
-    .bind(ctx.tenant_id)
-    .bind(product_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let formatted = load_formatted_product(&mut tx, ctx.tenant_id, product_id, None).await?;
     tx.commit().await?;
 
-    let variants: Vec<Value> = variant_rows
-        .into_iter()
-        .map(|vr| {
-            json!({
-                "id": vr.try_get::<Uuid, _>("id").ok(),
-                "name": vr.try_get::<String, _>("name").ok(),
-                "sku": vr.try_get::<Option<String>, _>("sku").ok().flatten(),
-                "status": vr.try_get::<String, _>("status").ok(),
-                "is_default": vr.try_get::<bool, _>("is_default").ok(),
-                "price": vr.try_get::<Option<i64>, _>("price_amount").ok().flatten().unwrap_or(0),
-            })
-        })
-        .collect();
-
-    Ok(ApiResponse::ok(
-        json!({
-            "id": row.try_get::<Uuid, _>("id")?,
-            "category_id": row.try_get::<Option<Uuid>, _>("category_id")?,
-            "name": row.try_get::<String, _>("name")?,
-            "slug": row.try_get::<Option<String>, _>("slug")?,
-            "sku": row.try_get::<Option<String>, _>("sku")?,
-            "description": row.try_get::<Option<String>, _>("description")?,
-            "product_type": row.try_get::<String, _>("product_type")?,
-            "status": row.try_get::<String, _>("status")?,
-            "variants": variants,
-        }),
-        None,
-    ))
+    Ok(ApiResponse::ok(formatted, None))
 }
 
 pub async fn update_product(
@@ -648,9 +862,35 @@ pub async fn update_product(
     .bind(product_id)
     .execute(&mut *tx)
     .await?;
+
+    if let Some(mg_ids) = payload.modifier_group_ids.as_ref() {
+        sqlx::query("DELETE FROM product_modifier_groups WHERE tenant_id = $1 AND product_id = $2")
+            .bind(ctx.tenant_id)
+            .bind(product_id)
+            .execute(&mut *tx)
+            .await?;
+        for (idx, mg_id) in mg_ids.iter().enumerate() {
+            sqlx::query(
+                r#"
+                INSERT INTO product_modifier_groups (id, tenant_id, product_id, modifier_group_id, sort_order, created_at, updated_at)
+                VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+                ON CONFLICT DO NOTHING
+                "#,
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(product_id)
+            .bind(mg_id)
+            .bind(idx as i32)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let formatted = load_formatted_product(&mut tx, ctx.tenant_id, product_id, None).await?;
     tx.commit().await?;
 
-    show_product(State(state), headers, auth, Path(product_id)).await
+    Ok(ApiResponse::ok(formatted, Some("Product updated successfully.")))
 }
 
 pub async fn set_product_availability(

@@ -51,6 +51,7 @@ pub struct ReconcilePaymentRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct ResolveDiscrepancyRequest {
+    #[serde(alias = "resolution_notes")]
     pub notes: Option<String>,
 }
 
@@ -419,16 +420,90 @@ pub async fn sale_payments(
     auth: AuthUserContext,
     Path(sale_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    list_payments(
-        State(state),
-        headers,
-        auth,
-        Query(PaymentListQuery {
-            sale_id: Some(sale_id),
-            status: None,
-        }),
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("payment.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let sale_total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(total_minor, 0)::BIGINT FROM sales WHERE tenant_id = $1 AND id = $2 LIMIT 1",
     )
-    .await
+    .bind(ctx.tenant_id)
+    .bind(sale_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or(0);
+
+    let rows = sqlx::query(
+        r#"
+        SELECT id, sale_id, reference_number, status, amount_minor, currency, method,
+               provider, provider_payment_id, initiated_at, succeeded_at
+        FROM payments
+        WHERE tenant_id = $1 AND sale_id = $2
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(sale_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let refunded_minor: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(pr.amount_minor), 0)::BIGINT
+        FROM payment_refunds pr
+        INNER JOIN payments p ON p.id = pr.payment_id AND p.tenant_id = pr.tenant_id
+        WHERE pr.tenant_id = $1 AND p.sale_id = $2 AND pr.status IN ('completed', 'succeeded')
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(sale_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut paid_minor = 0_i64;
+    let payments: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let status = r.try_get::<String, _>("status").unwrap_or_else(|_| "pending".to_string());
+            let amount = r.try_get::<i64, _>("amount_minor").unwrap_or(0);
+            if status == "succeeded" || status == "partially_refunded" {
+                paid_minor += amount;
+            }
+            let init: Option<DateTime<Utc>> = r.try_get("initiated_at").ok().flatten();
+            let succ: Option<DateTime<Utc>> = r.try_get("succeeded_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "sale_id": r.try_get::<Uuid, _>("sale_id").ok(),
+                "reference_number": r.try_get::<String, _>("reference_number").ok(),
+                "status": status,
+                "amount_minor": amount,
+                "currency": r.try_get::<String, _>("currency").ok(),
+                "method": r.try_get::<String, _>("method").ok(),
+                "provider": r.try_get::<Option<String>, _>("provider").ok().flatten().unwrap_or_else(|| "manual".to_string()),
+                "provider_payment_id": r.try_get::<Option<String>, _>("provider_payment_id").ok().flatten(),
+                "initiated_at": init.map(|d| d.to_rfc3339()),
+                "succeeded_at": succ.map(|d| d.to_rfc3339()),
+                "paid_at": succ.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    let net_paid = (paid_minor - refunded_minor).max(0);
+    let outstanding = (sale_total - net_paid).max(0);
+    Ok(ApiResponse::ok(
+        json!({
+            "summary": {
+                "sale_total_minor": sale_total,
+                "paid_minor": paid_minor,
+                "refunded_minor": refunded_minor,
+                "outstanding_minor": outstanding,
+                "is_fully_paid": outstanding == 0 && (sale_total == 0 || net_paid > 0),
+            },
+            "payments": payments,
+        }),
+        None,
+    ))
 }
 
 pub async fn handle_webhook(
@@ -533,11 +608,16 @@ pub async fn reconciliation_summary(
     let row = sqlx::query(
         r#"
         SELECT
-            COUNT(*)::BIGINT AS total,
-            COUNT(*) FILTER (WHERE reconciliation_status = 'matched')::BIGINT AS matched,
-            COUNT(*) FILTER (WHERE reconciliation_status = 'mismatched')::BIGINT AS mismatched,
-            COUNT(*) FILTER (WHERE reconciliation_status = 'unmatched')::BIGINT AS unmatched,
-            COALESCE(SUM(provider_amount_minor), 0)::BIGINT AS total_provider_amount_minor
+            COUNT(*)::BIGINT AS total_records,
+            COUNT(*) FILTER (WHERE reconciliation_status = 'matched')::BIGINT AS matched_count,
+            COUNT(*) FILTER (WHERE reconciliation_status = 'mismatched')::BIGINT AS mismatched_count,
+            COUNT(*) FILTER (WHERE reconciliation_status = 'unmatched')::BIGINT AS unmatched_count,
+            COUNT(*) FILTER (WHERE reconciliation_status = 'needs_review')::BIGINT AS needs_review_count,
+            COUNT(*) FILTER (WHERE reconciliation_status = 'resolved')::BIGINT AS resolved_count,
+            COALESCE(SUM(provider_amount_minor), 0)::BIGINT AS total_provider_amount_minor,
+            COALESCE(SUM(COALESCE(expected_amount_minor, 0)), 0)::BIGINT AS total_expected_amount_minor,
+            COALESCE(SUM(fee_amount_minor), 0)::BIGINT AS total_fee_minor,
+            COALESCE(SUM(COALESCE(net_amount_minor, provider_amount_minor - fee_amount_minor)), 0)::BIGINT AS total_net_amount_minor
         FROM payment_reconciliations
         WHERE tenant_id = $1
         "#,
@@ -547,13 +627,30 @@ pub async fn reconciliation_summary(
     .await?;
     tx.commit().await?;
 
+    let total_records = row.try_get::<i64, _>("total_records").unwrap_or(0);
+    let matched_count = row.try_get::<i64, _>("matched_count").unwrap_or(0);
+    let mismatched_count = row.try_get::<i64, _>("mismatched_count").unwrap_or(0);
+    let unmatched_count = row.try_get::<i64, _>("unmatched_count").unwrap_or(0);
+    let needs_review_count = row.try_get::<i64, _>("needs_review_count").unwrap_or(0);
+    let resolved_count = row.try_get::<i64, _>("resolved_count").unwrap_or(0);
+    let total_provider = row.try_get::<i64, _>("total_provider_amount_minor").unwrap_or(0);
+
     Ok(ApiResponse::ok(
         json!({
-            "total": row.try_get::<i64, _>("total").unwrap_or(0),
-            "matched": row.try_get::<i64, _>("matched").unwrap_or(0),
-            "mismatched": row.try_get::<i64, _>("mismatched").unwrap_or(0),
-            "unmatched": row.try_get::<i64, _>("unmatched").unwrap_or(0),
-            "total_provider_amount_minor": row.try_get::<i64, _>("total_provider_amount_minor").unwrap_or(0),
+            "total_records": total_records,
+            "total": total_records,
+            "matched_count": matched_count,
+            "matched": matched_count,
+            "mismatched_count": mismatched_count,
+            "mismatched": mismatched_count,
+            "unmatched_count": unmatched_count,
+            "unmatched": unmatched_count,
+            "needs_review_count": needs_review_count,
+            "resolved_count": resolved_count,
+            "total_provider_amount_minor": total_provider,
+            "total_expected_amount_minor": row.try_get::<i64, _>("total_expected_amount_minor").unwrap_or(0),
+            "total_fee_minor": row.try_get::<i64, _>("total_fee_minor").unwrap_or(0),
+            "total_net_amount_minor": row.try_get::<i64, _>("total_net_amount_minor").unwrap_or(0),
         }),
         None,
     ))
@@ -570,7 +667,15 @@ pub async fn show_reconciliation(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let r = sqlx::query(
-        "SELECT id, provider, provider_reference, expected_amount_minor, provider_amount_minor, reconciliation_status, settlement_status, resolution_notes FROM payment_reconciliations WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+        r#"
+        SELECT id, tenant_id, outlet_id, payment_id, provider, provider_reference, channel,
+               expected_amount_minor, provider_amount_minor, fee_amount_minor, net_amount_minor,
+               currency, payment_status, settlement_status, reconciliation_status, mismatch_reason,
+               reconciled_at, resolved_at, resolution_notes, metadata
+        FROM payment_reconciliations
+        WHERE tenant_id = $1 AND id = $2
+        LIMIT 1
+        "#,
     )
     .bind(ctx.tenant_id)
     .bind(id)
@@ -579,16 +684,31 @@ pub async fn show_reconciliation(
     .ok_or_else(|| AppError::not_found("Reconciliation record not found.", "RECON_NOT_FOUND"))?;
     tx.commit().await?;
 
+    let rec_at: Option<DateTime<Utc>> = r.try_get("reconciled_at").ok().flatten();
+    let res_at: Option<DateTime<Utc>> = r.try_get("resolved_at").ok().flatten();
+
     Ok(ApiResponse::ok(
         json!({
             "id": r.try_get::<Uuid, _>("id")?,
+            "tenant_id": r.try_get::<Uuid, _>("tenant_id")?,
+            "outlet_id": r.try_get::<Option<Uuid>, _>("outlet_id")?,
+            "payment_id": r.try_get::<Option<Uuid>, _>("payment_id")?,
             "provider": r.try_get::<String, _>("provider")?,
             "provider_reference": r.try_get::<String, _>("provider_reference")?,
+            "channel": r.try_get::<Option<String>, _>("channel")?,
             "expected_amount_minor": r.try_get::<Option<i64>, _>("expected_amount_minor")?,
             "provider_amount_minor": r.try_get::<i64, _>("provider_amount_minor")?,
-            "reconciliation_status": r.try_get::<String, _>("reconciliation_status")?,
+            "fee_amount_minor": r.try_get::<i64, _>("fee_amount_minor")?,
+            "net_amount_minor": r.try_get::<Option<i64>, _>("net_amount_minor")?,
+            "currency": r.try_get::<String, _>("currency")?,
+            "payment_status": r.try_get::<Option<String>, _>("payment_status")?,
             "settlement_status": r.try_get::<String, _>("settlement_status")?,
+            "reconciliation_status": r.try_get::<String, _>("reconciliation_status")?,
+            "mismatch_reason": r.try_get::<Option<String>, _>("mismatch_reason")?,
+            "reconciled_at": rec_at.map(|d| d.to_rfc3339()),
+            "resolved_at": res_at.map(|d| d.to_rfc3339()),
             "resolution_notes": r.try_get::<Option<String>, _>("resolution_notes")?,
+            "metadata": r.try_get::<Option<Value>, _>("metadata")?,
         }),
         None,
     ))
@@ -673,8 +793,59 @@ pub async fn import_reconciliation_batch(
 ) -> Result<Response, AppError> {
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("payment.reconcile")?;
-    let count = body["records"].as_array().map(|a| a.len()).unwrap_or(0);
-    Ok(ApiResponse::ok(json!({ "imported": count }), Some("Batch imported.")))
+    let outlet_id: Option<Uuid> = body["outlet_id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let rows = body["items"]
+        .as_array()
+        .or_else(|| body["records"].as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let mut imported = 0usize;
+    for item in &rows {
+        let provider = item["provider"].as_str().unwrap_or("manual");
+        let prov_ref = match item["provider_reference"].as_str() {
+            Some(r) if !r.trim().is_empty() => r.trim(),
+            _ => continue,
+        };
+        let prov_amt = item["provider_amount_minor"].as_i64().unwrap_or(0);
+        let fee_amt = item["fee_amount_minor"].as_i64().unwrap_or(0).max(0);
+        let net_amt = (prov_amt - fee_amt).max(0);
+        let channel = item["channel"].as_str();
+        let rec_id = Uuid::now_v7();
+        sqlx::query(
+            r#"
+            INSERT INTO payment_reconciliations (
+                id, tenant_id, outlet_id, provider, provider_reference, channel,
+                provider_amount_minor, fee_amount_minor, net_amount_minor, currency,
+                settlement_status, reconciliation_status, reconciled_at, reconciled_by,
+                created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'IDR', 'settled', 'unmatched', NOW(), $10, NOW(), NOW())
+            ON CONFLICT (tenant_id, provider, provider_reference)
+            DO UPDATE SET provider_amount_minor = EXCLUDED.provider_amount_minor,
+                fee_amount_minor = EXCLUDED.fee_amount_minor,
+                net_amount_minor = EXCLUDED.net_amount_minor,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(rec_id)
+        .bind(ctx.tenant_id)
+        .bind(outlet_id)
+        .bind(provider)
+        .bind(prov_ref)
+        .bind(channel)
+        .bind(prov_amt)
+        .bind(fee_amt)
+        .bind(net_amt)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
+        .await?;
+        imported += 1;
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(json!({ "imported": imported }), Some("Batch imported.")))
 }
 
 pub async fn resolve_discrepancy(
@@ -699,5 +870,5 @@ pub async fn resolve_discrepancy(
     .await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(json!({ "id": id, "reconciliation_status": "resolved" }), Some("Discrepancy resolved.")))
+    show_reconciliation(State(state), headers, auth, Path(id)).await
 }

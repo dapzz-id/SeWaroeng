@@ -31,6 +31,8 @@ pub struct CreateLocationRequest {
 pub struct InventoryItemsQuery {
     pub location_id: Option<Uuid>,
     pub search: Option<String>,
+    pub low_stock: Option<bool>,
+    pub page: Option<i64>,
     pub per_page: Option<i64>,
 }
 
@@ -59,6 +61,7 @@ pub struct AvailabilityQuery {
 pub struct StockAdjustmentRequest {
     pub inventory_item_id: Uuid,
     pub location_id: Uuid,
+    #[serde(alias = "quantity_delta")]
     pub quantity: Decimal,
     pub movement_type: Option<String>,
     pub unit_cost_minor: Option<i64>,
@@ -363,6 +366,8 @@ pub async fn list_items(
     ctx.require_permission("inventory.view")?;
 
     let limit = query.per_page.unwrap_or(50).clamp(1, 200);
+    let page = query.page.unwrap_or(1).max(1);
+    let offset = (page - 1) * limit;
     let search_pattern = query
         .search
         .as_deref()
@@ -371,6 +376,19 @@ pub async fn list_items(
         .map(|s| format!("%{}%", s.to_lowercase()));
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM inventory_items i
+        WHERE i.tenant_id = $1
+          AND ($2::text IS NULL OR LOWER(i.name) LIKE $2::text OR LOWER(COALESCE(i.sku, '')) LIKE $2::text)
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(&search_pattern)
+    .fetch_one(&mut *tx)
+    .await?;
+
     let rows = sqlx::query(
         r#"
         SELECT i.id, i.tenant_id, i.product_variant_id, i.sku, i.name,
@@ -381,12 +399,13 @@ pub async fn list_items(
         WHERE i.tenant_id = $1
           AND ($2::text IS NULL OR LOWER(i.name) LIKE $2::text OR LOWER(COALESCE(i.sku, '')) LIKE $2::text)
         ORDER BY i.name ASC
-        LIMIT $3
+        LIMIT $3 OFFSET $4
         "#,
     )
     .bind(ctx.tenant_id)
     .bind(&search_pattern)
     .bind(limit)
+    .bind(offset)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -452,11 +471,18 @@ pub async fn list_items(
     }
     tx.commit().await?;
 
-    Ok(ApiResponse::success_with_meta(
-        items,
-        json!({ "current_page": 1, "last_page": 1, "per_page": limit }),
+    let last_page = ((total + limit - 1) / limit).max(1);
+    Ok(ApiResponse::ok(
+        json!({
+            "items": items,
+            "pagination": {
+                "total": total,
+                "per_page": limit,
+                "current_page": page,
+                "last_page": last_page,
+            },
+        }),
         None,
-        StatusCode::OK,
     ))
 }
 
@@ -637,7 +663,19 @@ pub async fn item_movements(
         })
         .collect();
 
-    Ok(ApiResponse::ok(list, None))
+    let total = list.len();
+    Ok(ApiResponse::ok(
+        json!({
+            "items": list,
+            "pagination": {
+                "total": total,
+                "per_page": 100,
+                "current_page": 1,
+                "last_page": 1,
+            },
+        }),
+        None,
+    ))
 }
 
 pub async fn update_threshold(

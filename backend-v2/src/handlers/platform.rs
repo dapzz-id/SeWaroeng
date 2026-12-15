@@ -777,7 +777,7 @@ pub async fn tenant_subscription_usage(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let outlets_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM outlets WHERE tenant_id = $1 AND status = 'active'")
+        sqlx::query_scalar("SELECT COUNT(*) FROM outlets WHERE tenant_id = $1 AND is_active = true")
             .bind(ctx.tenant_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -787,10 +787,59 @@ pub async fn tenant_subscription_usage(
     .bind(ctx.tenant_id)
     .fetch_one(&mut *tx)
     .await?;
+    let products_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM products WHERE tenant_id = $1 AND status = 'active'",
+    )
+    .bind(ctx.tenant_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let monthly_tx_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sales WHERE tenant_id = $1 AND status = 'finalized' AND date_trunc('month', finalized_at) = date_trunc('month', NOW())",
+    )
+    .bind(ctx.tenant_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let quota_rows = sqlx::query(
+        r#"
+        SELECT e.feature_key, e.quota_limit
+        FROM subscriptions s
+        INNER JOIN subscription_plan_entitlements e ON e.plan_id = s.plan_id
+        WHERE s.tenant_id = $1 AND s.status IN ('active', 'trialing')
+          AND e.feature_key IN ('max_outlets', 'max_users', 'max_products', 'max_monthly_transactions')
+        ORDER BY s.created_at DESC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
+
+    let find_limit = |key: &str| -> Option<i64> {
+        quota_rows
+            .iter()
+            .find(|r| r.try_get::<String, _>("feature_key").ok().as_deref() == Some(key))
+            .and_then(|r| r.try_get::<Option<i32>, _>("quota_limit").ok().flatten())
+            .map(i64::from)
+    };
+
+    let build_dim = |current: i64, limit: Option<i64>| -> Value {
+        let is_unlimited = limit.is_none();
+        let remaining = limit.map(|l| (l - current).max(0));
+        json!({
+            "limit": limit,
+            "current": current,
+            "remaining": remaining,
+            "is_unlimited": is_unlimited,
+        })
+    };
 
     Ok(ApiResponse::ok(
         json!({
+            "max_outlets": build_dim(outlets_count, find_limit("max_outlets")),
+            "max_users": build_dim(staff_count, find_limit("max_users")),
+            "max_products": build_dim(products_count, find_limit("max_products")),
+            "max_monthly_transactions": build_dim(monthly_tx_count, find_limit("max_monthly_transactions")),
             "outlets_used": outlets_count,
             "staff_used": staff_count,
         }),
@@ -821,18 +870,30 @@ pub async fn tenant_subscription_entitlements(
     .await?;
     tx.commit().await?;
 
+    let mut features_map = serde_json::Map::new();
     let list: Vec<Value> = rows
         .into_iter()
         .map(|r| {
+            let key = r.try_get::<String, _>("feature_key").unwrap_or_default();
+            let enabled = r.try_get::<bool, _>("is_enabled").unwrap_or(false);
+            if !key.is_empty() {
+                features_map.insert(key.clone(), Value::Bool(enabled));
+            }
             json!({
-                "feature_key": r.try_get::<String, _>("feature_key").ok(),
-                "is_enabled": r.try_get::<bool, _>("is_enabled").ok(),
+                "feature_key": key,
+                "is_enabled": enabled,
                 "quota_limit": r.try_get::<Option<i32>, _>("quota_limit").ok().flatten(),
             })
         })
         .collect();
 
-    Ok(ApiResponse::ok(list, None))
+    Ok(ApiResponse::ok(
+        json!({
+            "features": Value::Object(features_map),
+            "items": list,
+        }),
+        None,
+    ))
 }
 
 pub async fn tenant_subscription_cancel(
@@ -867,28 +928,46 @@ pub async fn whatsapp_show_connection(
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let row = sqlx::query(
-        "SELECT id, provider, environment, status, phone_number_id, business_account_id, configuration, verification_status, verified_at FROM tenant_whatsapp_connections WHERE tenant_id = $1 LIMIT 1",
+        "SELECT id, tenant_id, provider, environment, status, is_default, phone_number_id, business_account_id, configuration, verification_status, verified_at FROM tenant_whatsapp_connections WHERE tenant_id = $1 LIMIT 1",
     )
     .bind(ctx.tenant_id)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
 
-    let Some(r) = row else {
-        return Ok(ApiResponse::ok(json!(null), None));
+    let providers = json!([
+        { "id": "meta_cloud", "provider": "meta_cloud", "display_name": "Meta Cloud API (Official)", "is_enabled": true },
+        { "id": "fonnte", "provider": "fonnte", "display_name": "Fonnte WhatsApp Gateway", "is_enabled": true },
+        { "id": "mock", "provider": "mock", "display_name": "Simulasi / Uji Coba", "is_enabled": true }
+    ]);
+
+    let conn_obj = row.map(|r| {
+        let ver_at: Option<DateTime<Utc>> = r.try_get("verified_at").ok().flatten();
+        json!({
+            "id": r.try_get::<Uuid, _>("id").ok(),
+            "tenant_id": r.try_get::<Uuid, _>("tenant_id").ok(),
+            "provider": r.try_get::<String, _>("provider").ok(),
+            "environment": r.try_get::<String, _>("environment").ok(),
+            "status": r.try_get::<String, _>("status").ok(),
+            "is_default": r.try_get::<bool, _>("is_default").unwrap_or(true),
+            "phone_number_id": r.try_get::<Option<String>, _>("phone_number_id").ok().flatten(),
+            "business_account_id": r.try_get::<Option<String>, _>("business_account_id").ok().flatten(),
+            "configuration": r.try_get::<Option<Value>, _>("configuration").ok().flatten().unwrap_or_else(|| json!({})),
+            "verification_status": r.try_get::<String, _>("verification_status").ok(),
+            "verified_at": ver_at.map(|d| d.to_rfc3339()),
+        })
+    });
+
+    let connections = match &conn_obj {
+        Some(c) => vec![c.clone()],
+        None => vec![],
     };
-    let ver_at: Option<DateTime<Utc>> = r.try_get("verified_at").ok().flatten();
+
     Ok(ApiResponse::ok(
         json!({
-            "id": r.try_get::<Uuid, _>("id")?,
-            "provider": r.try_get::<String, _>("provider")?,
-            "environment": r.try_get::<String, _>("environment")?,
-            "status": r.try_get::<String, _>("status")?,
-            "phone_number_id": r.try_get::<Option<String>, _>("phone_number_id")?,
-            "business_account_id": r.try_get::<Option<String>, _>("business_account_id")?,
-            "configuration": r.try_get::<Option<Value>, _>("configuration")?.unwrap_or_else(|| json!({})),
-            "verification_status": r.try_get::<String, _>("verification_status")?,
-            "verified_at": ver_at.map(|d| d.to_rfc3339()),
+            "connection": conn_obj,
+            "connections": connections,
+            "available_providers": providers,
         }),
         None,
     ))
@@ -1126,7 +1205,15 @@ pub async fn whatsapp_get_preferences(
 
     let prefs = settings
         .and_then(|s| s.get("whatsapp_preferences").cloned())
-        .unwrap_or_else(|| json!({ "auto_receipt": false, "daily_summary": false }));
+        .unwrap_or_else(|| {
+            json!({
+                "daily_sales_summary": true,
+                "low_stock": true,
+                "booking_reminder": true,
+                "payment_settlement": true,
+                "anomaly_alert": true,
+            })
+        });
     Ok(ApiResponse::ok(prefs, None))
 }
 
