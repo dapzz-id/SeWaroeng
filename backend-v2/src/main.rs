@@ -25,8 +25,8 @@ async fn main() {
 
     tracing::info!(
         %addr,
-        laravel_hybrid = ?config.laravel_upstream_url,
-        "Starting SeWaroeng Rust backend-v2"
+        engine = "rust-axum-v2-standalone",
+        "Starting SeWaroeng Rust backend-v2 (100% Pure Rust)"
     );
 
     let state = AppState::new(pool, config);

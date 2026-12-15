@@ -1,0 +1,1782 @@
+use crate::{
+    db::{begin_platform_tx, begin_tenant_tx, write_audit_log},
+    error::AppError,
+    middleware_auth::{AuthUserContext, TenantContext},
+    response::ApiResponse,
+    security::{generate_opaque_secret, sha256_hex},
+    AppState,
+};
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Response},
+    Json,
+};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::{Postgres, Row, Transaction};
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub struct TableListQuery {
+    pub outlet_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SaveFloorPlanRequest {
+    pub outlet_id: Option<Uuid>,
+    pub layout: Value,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTableRequest {
+    pub outlet_id: Uuid,
+    pub code: Option<String>,
+    pub name: String,
+    pub capacity: Option<i32>,
+    pub is_active: Option<bool>,
+    pub metadata: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTableRequest {
+    pub code: Option<String>,
+    pub name: Option<String>,
+    pub capacity: Option<i32>,
+    pub status: Option<String>,
+    pub is_active: Option<bool>,
+    pub metadata: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CheckInTableRequest {
+    pub guest_count: Option<i32>,
+    pub booking_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBookingRequest {
+    pub outlet_id: Uuid,
+    pub table_id: Option<Uuid>,
+    pub customer_id: Option<Uuid>,
+    pub customer_name: String,
+    pub customer_contact: Option<String>,
+    pub party_size: Option<i32>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: Option<DateTime<Utc>>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateBookingRequest {
+    pub table_id: Option<Uuid>,
+    pub party_size: Option<i32>,
+    pub starts_at: Option<DateTime<Utc>>,
+    pub ends_at: Option<DateTime<Utc>>,
+    pub status: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BookingListQuery {
+    pub outlet_id: Option<Uuid>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OrderListQuery {
+    pub outlet_id: Option<Uuid>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateOrderStatusRequest {
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConvertOrderToSaleRequest {
+    pub order_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTableSessionRequest {
+    pub outlet_id: Uuid,
+    pub table_id: Uuid,
+    pub booking_id: Option<Uuid>,
+    pub guest_count: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublicSubmitOrderRequest {
+    pub customer_name: Option<String>,
+    pub customer_contact: Option<String>,
+    pub customer_notes: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub items: Vec<PublicOrderItemInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublicOrderItemInput {
+    pub product_variant_id: Uuid,
+    pub quantity: i32,
+    pub notes: Option<String>,
+    pub selected_modifiers: Option<Value>,
+}
+
+fn escape_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+async fn resolve_public_table_by_token(
+    state: &AppState,
+    raw_token: &str,
+) -> Result<(Uuid, Uuid, Uuid, String, String, String, String), AppError> {
+    let token_hash = sha256_hex(raw_token);
+    let mut tx = begin_platform_tx(&state.pool).await?;
+    let row = sqlx::query(
+        r#"
+        SELECT t.id, t.tenant_id, t.outlet_id, t.code, t.name, t.status, t.is_active,
+               o.name AS outlet_name, tn.name AS tenant_name
+        FROM tables t
+        INNER JOIN outlets o ON o.id = t.outlet_id AND o.tenant_id = t.tenant_id
+        INNER JOIN tenants tn ON tn.id = t.tenant_id
+        WHERE t.qr_token_hash = $1
+        LIMIT 1
+        "#,
+    )
+    .bind(&token_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("QR table link is invalid or expired.", "QR_TOKEN_INVALID"))?;
+    tx.commit().await?;
+
+    if !row.try_get::<bool, _>("is_active")? {
+        return Err(AppError::bad_request("This table is currently inactive.", "TABLE_INACTIVE"));
+    }
+
+    Ok((
+        row.try_get("id")?,
+        row.try_get("tenant_id")?,
+        row.try_get("outlet_id")?,
+        row.try_get("code")?,
+        row.try_get("name")?,
+        row.try_get("outlet_name")?,
+        row.try_get("tenant_name")?,
+    ))
+}
+
+async fn open_table_session_inner(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    outlet_id: Uuid,
+    table_id: Uuid,
+    booking_id: Option<Uuid>,
+    guest_count: i32,
+    opened_by: Option<Uuid>,
+) -> Result<(Uuid, String), AppError> {
+    if let Some(existing) = sqlx::query(
+        "SELECT id, session_code FROM table_sessions WHERE tenant_id = $1 AND table_id = $2 AND status = 'active' LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(table_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    {
+        return Ok((
+            existing.try_get("id")?,
+            existing.try_get("session_code")?,
+        ));
+    }
+
+    let session_id = Uuid::now_v7();
+    let code = format!("SES-{}", &session_id.to_string()[..8].to_uppercase());
+    sqlx::query(
+        r#"
+        INSERT INTO table_sessions (
+            id, tenant_id, outlet_id, table_id, booking_id, session_code,
+            status, guest_count, opened_by_user_id, started_at, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, NOW(), NOW(), NOW())
+        "#,
+    )
+    .bind(session_id)
+    .bind(tenant_id)
+    .bind(outlet_id)
+    .bind(table_id)
+    .bind(booking_id)
+    .bind(&code)
+    .bind(guest_count.max(1))
+    .bind(opened_by)
+    .execute(&mut **tx)
+    .await?;
+
+    sqlx::query("UPDATE tables SET status = 'occupied', updated_at = NOW() WHERE tenant_id = $1 AND id = $2")
+        .bind(tenant_id)
+        .bind(table_id)
+        .execute(&mut **tx)
+        .await?;
+
+    Ok((session_id, code))
+}
+
+pub async fn get_floor_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Query(query): Query<TableListQuery>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT id, outlet_id, code, name, capacity, status, is_active, metadata
+        FROM tables
+        WHERE tenant_id = $1
+          AND ($2::uuid IS NULL OR outlet_id = $2::uuid)
+        ORDER BY code ASC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.outlet_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let tables: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let meta: Option<Value> = r.try_get("metadata").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
+                "code": r.try_get::<String, _>("code").ok(),
+                "name": r.try_get::<String, _>("name").ok(),
+                "capacity": r.try_get::<i32, _>("capacity").unwrap_or(2),
+                "status": r.try_get::<String, _>("status").ok(),
+                "is_active": r.try_get::<bool, _>("is_active").unwrap_or(true),
+                "position": meta.and_then(|m| m.get("floor_position").cloned()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(json!({ "tables": tables }), None))
+}
+
+pub async fn save_floor_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<SaveFloorPlanRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    if let Some(items) = payload.layout.as_array() {
+        for entry in items {
+            if let Some(table_id_str) = entry.get("id").and_then(Value::as_str) {
+                if let Ok(table_id) = Uuid::parse_str(table_id_str) {
+                    sqlx::query(
+                        r#"
+                        UPDATE tables
+                        SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('floor_position', $3::jsonb),
+                            updated_at = NOW()
+                        WHERE tenant_id = $1 AND id = $2
+                          AND ($4::uuid IS NULL OR outlet_id = $4::uuid)
+                        "#,
+                    )
+                    .bind(ctx.tenant_id)
+                    .bind(table_id)
+                    .bind(entry)
+                    .bind(payload.outlet_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(json!({ "saved": true }), Some("Floor plan updated.")))
+}
+
+pub async fn list_tables(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Query(query): Query<TableListQuery>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT t.id, t.tenant_id, t.outlet_id, t.code, t.name, t.capacity, t.status,
+               t.is_active, t.qr_token_hash IS NOT NULL AS has_qr_token,
+               t.qr_token_generated_at, t.metadata
+        FROM tables t
+        WHERE t.tenant_id = $1
+          AND ($2::uuid IS NULL OR t.outlet_id = $2::uuid)
+        ORDER BY t.code ASC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.outlet_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let gen_at: Option<DateTime<Utc>> = r.try_get("qr_token_generated_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "tenant_id": r.try_get::<Uuid, _>("tenant_id").ok(),
+                "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
+                "code": r.try_get::<String, _>("code").ok(),
+                "name": r.try_get::<String, _>("name").ok(),
+                "capacity": r.try_get::<i32, _>("capacity").unwrap_or(2),
+                "status": r.try_get::<String, _>("status").ok(),
+                "is_active": r.try_get::<bool, _>("is_active").unwrap_or(true),
+                "has_qr_token": r.try_get::<bool, _>("has_qr_token").unwrap_or(false),
+                "qr_token_generated_at": gen_at.map(|d| d.to_rfc3339()),
+                "metadata": r.try_get::<Option<Value>, _>("metadata").ok().flatten(),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn create_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateTableRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    if !ctx.can_access_outlet(payload.outlet_id) {
+        return Err(AppError::forbidden("Unauthorized access to outlet.", "OUTLET_ACCESS_DENIED"));
+    }
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err(AppError::validation_field("name", "Table name is required."));
+    }
+
+    let id = Uuid::now_v7();
+    let code = payload
+        .code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("TBL-{}", &id.to_string()[..5].to_uppercase()));
+    let capacity = payload.capacity.unwrap_or(4).max(1);
+    let is_active = payload.is_active.unwrap_or(true);
+    let raw_qr = generate_opaque_secret(32);
+    let qr_hash = sha256_hex(&raw_qr);
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO tables (
+            id, tenant_id, outlet_id, code, name, capacity, status,
+            qr_token_hash, qr_token_generated_at, is_active, metadata, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, 'available', $7, NOW(), $8, $9, NOW(), NOW())
+        "#,
+    )
+    .bind(id)
+    .bind(ctx.tenant_id)
+    .bind(payload.outlet_id)
+    .bind(&code)
+    .bind(name)
+    .bind(capacity)
+    .bind(&qr_hash)
+    .bind(is_active)
+    .bind(&payload.metadata)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::success(
+        json!({
+            "id": id,
+            "tenant_id": ctx.tenant_id,
+            "outlet_id": payload.outlet_id,
+            "code": code,
+            "name": name,
+            "capacity": capacity,
+            "status": "available",
+            "is_active": is_active,
+            "qr_token": raw_qr,
+            "qr_order_url": format!("/order/{}", raw_qr),
+        }),
+        Some("Table created."),
+        StatusCode::CREATED,
+    ))
+}
+
+pub async fn show_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let r = sqlx::query(
+        r#"
+        SELECT id, tenant_id, outlet_id, code, name, capacity, status, is_active,
+               qr_token_hash IS NOT NULL AS has_qr_token, qr_token_generated_at, metadata
+        FROM tables
+        WHERE tenant_id = $1 AND id = $2
+        LIMIT 1
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Table not found.", "TABLE_NOT_FOUND"))?;
+    tx.commit().await?;
+
+    let gen_at: Option<DateTime<Utc>> = r.try_get("qr_token_generated_at").ok().flatten();
+    Ok(ApiResponse::ok(
+        json!({
+            "id": r.try_get::<Uuid, _>("id")?,
+            "tenant_id": r.try_get::<Uuid, _>("tenant_id")?,
+            "outlet_id": r.try_get::<Uuid, _>("outlet_id")?,
+            "code": r.try_get::<String, _>("code")?,
+            "name": r.try_get::<String, _>("name")?,
+            "capacity": r.try_get::<i32, _>("capacity")?,
+            "status": r.try_get::<String, _>("status")?,
+            "is_active": r.try_get::<bool, _>("is_active")?,
+            "has_qr_token": r.try_get::<bool, _>("has_qr_token")?,
+            "qr_token_generated_at": gen_at.map(|d| d.to_rfc3339()),
+            "metadata": r.try_get::<Option<Value>, _>("metadata")?,
+        }),
+        None,
+    ))
+}
+
+pub async fn update_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(table_id): Path<Uuid>,
+    Json(payload): Json<UpdateTableRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let existing = sqlx::query(
+        "SELECT code, name, capacity, status, is_active, metadata FROM tables WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Table not found.", "TABLE_NOT_FOUND"))?;
+
+    let code = payload
+        .code
+        .unwrap_or_else(|| existing.try_get::<String, _>("code").unwrap_or_default());
+    let name = payload
+        .name
+        .unwrap_or_else(|| existing.try_get::<String, _>("name").unwrap_or_default());
+    let capacity = payload
+        .capacity
+        .unwrap_or_else(|| existing.try_get::<i32, _>("capacity").unwrap_or(4));
+    let status = payload
+        .status
+        .unwrap_or_else(|| existing.try_get::<String, _>("status").unwrap_or_else(|_| "available".into()));
+    let is_active = payload
+        .is_active
+        .unwrap_or_else(|| existing.try_get::<bool, _>("is_active").unwrap_or(true));
+    let metadata = payload
+        .metadata
+        .or_else(|| existing.try_get::<Option<Value>, _>("metadata").ok().flatten());
+
+    sqlx::query(
+        "UPDATE tables SET code = $3, name = $4, capacity = $5, status = $6, is_active = $7, metadata = $8, updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .bind(&code)
+    .bind(&name)
+    .bind(capacity)
+    .bind(&status)
+    .bind(is_active)
+    .bind(&metadata)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": table_id,
+            "code": code,
+            "name": name,
+            "capacity": capacity,
+            "status": status,
+            "is_active": is_active,
+        }),
+        Some("Table updated."),
+    ))
+}
+
+pub async fn rotate_qr(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let raw_qr = generate_opaque_secret(32);
+    let qr_hash = sha256_hex(&raw_qr);
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let updated = sqlx::query(
+        "UPDATE tables SET qr_token_hash = $3, qr_token_generated_at = NOW(), updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .bind(&qr_hash)
+    .execute(&mut *tx)
+    .await?;
+
+    if updated.rows_affected() == 0 {
+        return Err(AppError::not_found("Table not found.", "TABLE_NOT_FOUND"));
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "table_id": table_id,
+            "qr_token": raw_qr,
+            "qr_order_url": format!("/order/{}", raw_qr),
+        }),
+        Some("Table QR token rotated."),
+    ))
+}
+
+pub async fn revoke_qr(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let updated = sqlx::query(
+        "UPDATE tables SET qr_token_hash = NULL, updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .execute(&mut *tx)
+    .await?;
+
+    if updated.rows_affected() == 0 {
+        return Err(AppError::not_found("Table not found.", "TABLE_NOT_FOUND"));
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "table_id": table_id, "revoked": true }),
+        Some("Table QR token revoked."),
+    ))
+}
+
+pub async fn check_in_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(table_id): Path<Uuid>,
+    payload: Option<Json<CheckInTableRequest>>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let body = payload.map(|p| p.0);
+    let guests = body.as_ref().and_then(|b| b.guest_count).unwrap_or(2);
+    let booking_id = body.as_ref().and_then(|b| b.booking_id);
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let outlet_id: Uuid = sqlx::query_scalar("SELECT outlet_id FROM tables WHERE tenant_id = $1 AND id = $2 LIMIT 1")
+        .bind(ctx.tenant_id)
+        .bind(table_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::not_found("Table not found.", "TABLE_NOT_FOUND"))?;
+
+    let (session_id, session_code) = open_table_session_inner(
+        &mut tx,
+        ctx.tenant_id,
+        outlet_id,
+        table_id,
+        booking_id,
+        guests,
+        Some(auth.user_id),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "table_id": table_id,
+            "session_id": session_id,
+            "session_code": session_code,
+            "status": "occupied",
+        }),
+        Some("Table checked in."),
+    ))
+}
+
+pub async fn release_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(table_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        "UPDATE table_sessions SET status = 'closed', ended_at = NOW(), updated_at = NOW() WHERE tenant_id = $1 AND table_id = $2 AND status = 'active'",
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let updated = sqlx::query(
+        "UPDATE tables SET status = 'available', updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(table_id)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::not_found("Table not found.", "TABLE_NOT_FOUND"));
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "table_id": table_id, "status": "available" }),
+        Some("Table released."),
+    ))
+}
+
+// ==========================================
+// BOOKINGS
+// ==========================================
+
+pub async fn list_bookings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Query(query): Query<BookingListQuery>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("booking.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT b.id, b.outlet_id, b.table_id, t.name AS table_name, b.customer_id,
+               b.booking_code, b.customer_name_snapshot, b.customer_contact_snapshot,
+               b.party_size, b.starts_at, b.ends_at, b.status, b.notes
+        FROM bookings b
+        LEFT JOIN tables t ON t.id = b.table_id
+        WHERE b.tenant_id = $1
+          AND ($2::uuid IS NULL OR b.outlet_id = $2::uuid)
+          AND ($3::text IS NULL OR b.status = $3::text)
+        ORDER BY b.starts_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.outlet_id)
+    .bind(query.status.as_deref())
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let starts: Option<DateTime<Utc>> = r.try_get("starts_at").ok();
+            let ends: Option<DateTime<Utc>> = r.try_get("ends_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
+                "table_id": r.try_get::<Option<Uuid>, _>("table_id").ok().flatten(),
+                "table_name": r.try_get::<Option<String>, _>("table_name").ok().flatten(),
+                "customer_id": r.try_get::<Option<Uuid>, _>("customer_id").ok().flatten(),
+                "booking_code": r.try_get::<String, _>("booking_code").ok(),
+                "customer_name": r.try_get::<String, _>("customer_name_snapshot").ok(),
+                "customer_contact": r.try_get::<Option<String>, _>("customer_contact_snapshot").ok().flatten(),
+                "party_size": r.try_get::<i32, _>("party_size").unwrap_or(2),
+                "starts_at": starts.map(|d| d.to_rfc3339()),
+                "ends_at": ends.map(|d| d.to_rfc3339()),
+                "status": r.try_get::<String, _>("status").ok(),
+                "notes": r.try_get::<Option<String>, _>("notes").ok().flatten(),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn create_booking(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateBookingRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("booking.manage")?;
+
+    let id = Uuid::now_v7();
+    let code = format!("BKG-{}", &id.to_string()[..8].to_uppercase());
+    let party_size = payload.party_size.unwrap_or(2).max(1);
+    let ends_at = payload
+        .ends_at
+        .unwrap_or_else(|| payload.starts_at + chrono::Duration::hours(2));
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO bookings (
+            id, tenant_id, outlet_id, table_id, customer_id, booking_code,
+            customer_name_snapshot, customer_contact_snapshot, party_size,
+            starts_at, ends_at, status, notes, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'confirmed', $12, NOW(), NOW())
+        "#,
+    )
+    .bind(id)
+    .bind(ctx.tenant_id)
+    .bind(payload.outlet_id)
+    .bind(payload.table_id)
+    .bind(payload.customer_id)
+    .bind(&code)
+    .bind(payload.customer_name.trim())
+    .bind(payload.customer_contact.as_deref())
+    .bind(party_size)
+    .bind(payload.starts_at)
+    .bind(ends_at)
+    .bind(payload.notes.as_deref())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::success(
+        json!({
+            "id": id,
+            "booking_code": code,
+            "outlet_id": payload.outlet_id,
+            "table_id": payload.table_id,
+            "customer_name": payload.customer_name.trim(),
+            "party_size": party_size,
+            "starts_at": payload.starts_at.to_rfc3339(),
+            "ends_at": ends_at.to_rfc3339(),
+            "status": "confirmed",
+        }),
+        Some("Booking created."),
+        StatusCode::CREATED,
+    ))
+}
+
+pub async fn show_booking(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(booking_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("booking.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let r = sqlx::query(
+        r#"
+        SELECT id, outlet_id, table_id, customer_id, booking_code,
+               customer_name_snapshot, customer_contact_snapshot, party_size,
+               starts_at, ends_at, status, notes
+        FROM bookings
+        WHERE tenant_id = $1 AND id = $2
+        LIMIT 1
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(booking_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Booking not found.", "BOOKING_NOT_FOUND"))?;
+    tx.commit().await?;
+
+    let starts: DateTime<Utc> = r.try_get("starts_at")?;
+    let ends: Option<DateTime<Utc>> = r.try_get("ends_at")?;
+    Ok(ApiResponse::ok(
+        json!({
+            "id": r.try_get::<Uuid, _>("id")?,
+            "outlet_id": r.try_get::<Uuid, _>("outlet_id")?,
+            "table_id": r.try_get::<Option<Uuid>, _>("table_id")?,
+            "customer_id": r.try_get::<Option<Uuid>, _>("customer_id")?,
+            "booking_code": r.try_get::<String, _>("booking_code")?,
+            "customer_name": r.try_get::<String, _>("customer_name_snapshot")?,
+            "customer_contact": r.try_get::<Option<String>, _>("customer_contact_snapshot")?,
+            "party_size": r.try_get::<i32, _>("party_size")?,
+            "starts_at": starts.to_rfc3339(),
+            "ends_at": ends.map(|d| d.to_rfc3339()),
+            "status": r.try_get::<String, _>("status")?,
+            "notes": r.try_get::<Option<String>, _>("notes")?,
+        }),
+        None,
+    ))
+}
+
+pub async fn update_booking(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(booking_id): Path<Uuid>,
+    Json(payload): Json<UpdateBookingRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("booking.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let existing = sqlx::query(
+        "SELECT table_id, party_size, starts_at, ends_at, status, notes FROM bookings WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(booking_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Booking not found.", "BOOKING_NOT_FOUND"))?;
+
+    let table_id = payload
+        .table_id
+        .or_else(|| existing.try_get::<Option<Uuid>, _>("table_id").ok().flatten());
+    let party_size = payload
+        .party_size
+        .unwrap_or_else(|| existing.try_get::<i32, _>("party_size").unwrap_or(2));
+    let starts_at = payload
+        .starts_at
+        .unwrap_or_else(|| existing.try_get::<DateTime<Utc>, _>("starts_at").unwrap_or_else(|_| Utc::now()));
+    let ends_at = payload
+        .ends_at
+        .or_else(|| existing.try_get::<Option<DateTime<Utc>>, _>("ends_at").ok().flatten());
+    let status = payload
+        .status
+        .unwrap_or_else(|| existing.try_get::<String, _>("status").unwrap_or_else(|_| "confirmed".into()));
+    let notes = payload
+        .notes
+        .or_else(|| existing.try_get::<Option<String>, _>("notes").ok().flatten());
+
+    sqlx::query(
+        "UPDATE bookings SET table_id = $3, party_size = $4, starts_at = $5, ends_at = $6, status = $7, notes = $8, updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(booking_id)
+    .bind(table_id)
+    .bind(party_size)
+    .bind(starts_at)
+    .bind(ends_at)
+    .bind(&status)
+    .bind(&notes)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "id": booking_id, "status": status, "table_id": table_id }),
+        Some("Booking updated."),
+    ))
+}
+
+pub async fn check_in_booking(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(booking_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("booking.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let b = sqlx::query(
+        "SELECT outlet_id, table_id, party_size FROM bookings WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(booking_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Booking not found.", "BOOKING_NOT_FOUND"))?;
+
+    sqlx::query("UPDATE bookings SET status = 'checked_in', updated_at = NOW() WHERE tenant_id = $1 AND id = $2")
+        .bind(ctx.tenant_id)
+        .bind(booking_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let mut session_id = None;
+    if let Some(tid) = b.try_get::<Option<Uuid>, _>("table_id")? {
+        let outlet_id: Uuid = b.try_get("outlet_id")?;
+        let party_size: i32 = b.try_get("party_size")?;
+        let (sid, _) = open_table_session_inner(
+            &mut tx,
+            ctx.tenant_id,
+            outlet_id,
+            tid,
+            Some(booking_id),
+            party_size,
+            Some(auth.user_id),
+        )
+        .await?;
+        session_id = Some(sid);
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "booking_id": booking_id, "status": "checked_in", "session_id": session_id }),
+        Some("Booking checked in."),
+    ))
+}
+
+pub async fn cancel_booking(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(booking_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("booking.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let updated = sqlx::query(
+        "UPDATE bookings SET status = 'cancelled', updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(booking_id)
+    .execute(&mut *tx)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::not_found("Booking not found.", "BOOKING_NOT_FOUND"));
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "booking_id": booking_id, "status": "cancelled" }),
+        Some("Booking cancelled."),
+    ))
+}
+
+// ==========================================
+// ORDERS & TABLE SESSIONS
+// ==========================================
+
+pub async fn list_orders(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Query(query): Query<OrderListQuery>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("order.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT o.id, o.outlet_id, o.table_id, t.name AS table_name, o.sale_id,
+               o.order_number, o.customer_name_snapshot, o.status,
+               o.subtotal_minor, o.discount_minor, o.tax_minor, o.total_minor,
+               o.source, o.created_at
+        FROM orders o
+        LEFT JOIN tables t ON t.id = o.table_id
+        WHERE o.tenant_id = $1
+          AND ($2::uuid IS NULL OR o.outlet_id = $2::uuid)
+          AND ($3::text IS NULL OR o.status = $3::text)
+        ORDER BY o.created_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.outlet_id)
+    .bind(query.status.as_deref())
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let created: Option<DateTime<Utc>> = r.try_get("created_at").ok();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
+                "table_id": r.try_get::<Option<Uuid>, _>("table_id").ok().flatten(),
+                "table_name": r.try_get::<Option<String>, _>("table_name").ok().flatten(),
+                "sale_id": r.try_get::<Option<Uuid>, _>("sale_id").ok().flatten(),
+                "order_number": r.try_get::<String, _>("order_number").ok(),
+                "customer_name": r.try_get::<Option<String>, _>("customer_name_snapshot").ok().flatten(),
+                "status": r.try_get::<String, _>("status").ok(),
+                "subtotal_minor": r.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
+                "discount_minor": r.try_get::<i64, _>("discount_minor").unwrap_or(0),
+                "tax_minor": r.try_get::<i64, _>("tax_minor").unwrap_or(0),
+                "total_minor": r.try_get::<i64, _>("total_minor").unwrap_or(0),
+                "source": r.try_get::<String, _>("source").ok(),
+                "created_at": created.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn show_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(order_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("order.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let order = sqlx::query(
+        r#"
+        SELECT id, outlet_id, table_id, table_session_id, customer_id, sale_id,
+               order_number, customer_name_snapshot, customer_contact_snapshot,
+               status, subtotal_minor, discount_minor, tax_minor, total_minor,
+               customer_notes, source, created_at
+        FROM orders
+        WHERE tenant_id = $1 AND id = $2
+        LIMIT 1
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Order not found.", "ORDER_NOT_FOUND"))?;
+
+    let item_rows = sqlx::query(
+        r#"
+        SELECT id, product_variant_id, product_name_snapshot, variant_name_snapshot,
+               quantity, unit_price_minor, subtotal_minor, notes, selected_modifiers
+        FROM order_items
+        WHERE tenant_id = $1 AND order_id = $2
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let items: Vec<Value> = item_rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "product_variant_id": r.try_get::<Uuid, _>("product_variant_id").ok(),
+                "product_name": r.try_get::<String, _>("product_name_snapshot").ok(),
+                "variant_name": r.try_get::<String, _>("variant_name_snapshot").ok(),
+                "quantity": r.try_get::<i32, _>("quantity").unwrap_or(1),
+                "unit_price_minor": r.try_get::<i64, _>("unit_price_minor").unwrap_or(0),
+                "subtotal_minor": r.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
+                "notes": r.try_get::<Option<String>, _>("notes").ok().flatten(),
+                "selected_modifiers": r.try_get::<Option<Value>, _>("selected_modifiers").ok().flatten(),
+            })
+        })
+        .collect();
+
+    let created: Option<DateTime<Utc>> = order.try_get("created_at").ok();
+    Ok(ApiResponse::ok(
+        json!({
+            "id": order.try_get::<Uuid, _>("id")?,
+            "outlet_id": order.try_get::<Uuid, _>("outlet_id")?,
+            "table_id": order.try_get::<Option<Uuid>, _>("table_id")?,
+            "table_session_id": order.try_get::<Option<Uuid>, _>("table_session_id")?,
+            "sale_id": order.try_get::<Option<Uuid>, _>("sale_id")?,
+            "order_number": order.try_get::<String, _>("order_number")?,
+            "customer_name": order.try_get::<Option<String>, _>("customer_name_snapshot")?,
+            "customer_contact": order.try_get::<Option<String>, _>("customer_contact_snapshot")?,
+            "status": order.try_get::<String, _>("status")?,
+            "subtotal_minor": order.try_get::<i64, _>("subtotal_minor")?,
+            "discount_minor": order.try_get::<i64, _>("discount_minor")?,
+            "tax_minor": order.try_get::<i64, _>("tax_minor")?,
+            "total_minor": order.try_get::<i64, _>("total_minor")?,
+            "customer_notes": order.try_get::<Option<String>, _>("customer_notes")?,
+            "source": order.try_get::<String, _>("source")?,
+            "created_at": created.map(|d| d.to_rfc3339()),
+            "items": items,
+        }),
+        None,
+    ))
+}
+
+pub async fn update_order_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(order_id): Path<Uuid>,
+    Json(payload): Json<UpdateOrderStatusRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("order.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let updated = sqlx::query(
+        "UPDATE orders SET status = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(order_id)
+    .bind(payload.status.trim())
+    .execute(&mut *tx)
+    .await?;
+
+    if updated.rows_affected() == 0 {
+        return Err(AppError::not_found("Order not found.", "ORDER_NOT_FOUND"));
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "order_id": order_id, "status": payload.status.trim() }),
+        Some("Order status updated."),
+    ))
+}
+
+pub async fn convert_order_to_sale(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<ConvertOrderToSaleRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("order.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let ord = sqlx::query(
+        r#"
+        SELECT id, outlet_id, customer_id, sale_id, order_number,
+               subtotal_minor, discount_minor, tax_minor, total_minor, customer_notes
+        FROM orders
+        WHERE tenant_id = $1 AND id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(payload.order_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Order not found.", "ORDER_NOT_FOUND"))?;
+
+    if let Some(existing_sale_id) = ord.try_get::<Option<Uuid>, _>("sale_id")? {
+        tx.commit().await?;
+        return Ok(ApiResponse::ok(
+            json!({ "order_id": payload.order_id, "sale_id": existing_sale_id, "already_converted": true }),
+            Some("Order was already converted to a sale."),
+        ));
+    }
+
+    let outlet_id: Uuid = ord.try_get("outlet_id")?;
+    let customer_id: Option<Uuid> = ord.try_get("customer_id")?;
+    let subtotal: i64 = ord.try_get("subtotal_minor")?;
+    let discount: i64 = ord.try_get("discount_minor")?;
+    let tax: i64 = ord.try_get("tax_minor")?;
+    let total: i64 = ord.try_get("total_minor")?;
+    let notes: Option<String> = ord.try_get("customer_notes")?;
+
+    let sale_id = Uuid::now_v7();
+    let sale_ref = format!("SALE-{}", &sale_id.to_string()[..8].to_uppercase());
+    sqlx::query(
+        r#"
+        INSERT INTO sales (
+            id, tenant_id, outlet_id, reference_number, status, opened_at,
+            cashier_user_id, customer_id, subtotal_minor, discount_minor,
+            tax_minor, total_minor, notes, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, 'open', NOW(), $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+        "#,
+    )
+    .bind(sale_id)
+    .bind(ctx.tenant_id)
+    .bind(outlet_id)
+    .bind(&sale_ref)
+    .bind(auth.user_id)
+    .bind(customer_id)
+    .bind(subtotal)
+    .bind(discount)
+    .bind(tax)
+    .bind(total)
+    .bind(&notes)
+    .execute(&mut *tx)
+    .await?;
+
+    let item_rows = sqlx::query(
+        r#"
+        SELECT product_variant_id, product_name_snapshot, variant_name_snapshot,
+               quantity, unit_price_minor, subtotal_minor, notes
+        FROM order_items
+        WHERE tenant_id = $1 AND order_id = $2
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(payload.order_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for item in item_rows {
+        let qty: i32 = item.try_get("quantity")?;
+        let unit_price: i64 = item.try_get("unit_price_minor")?;
+        let line_sub: i64 = item.try_get("subtotal_minor")?;
+        sqlx::query(
+            r#"
+            INSERT INTO sale_items (
+                id, tenant_id, sale_id, product_variant_id, product_name_snapshot,
+                variant_name_snapshot, quantity, unit_price_minor, subtotal_minor,
+                discount_minor, total_minor, notes, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $9, $10, NOW(), NOW())
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(ctx.tenant_id)
+        .bind(sale_id)
+        .bind(item.try_get::<Uuid, _>("product_variant_id")?)
+        .bind(item.try_get::<String, _>("product_name_snapshot")?)
+        .bind(item.try_get::<String, _>("variant_name_snapshot")?)
+        .bind(rust_decimal::Decimal::from(qty))
+        .bind(unit_price)
+        .bind(line_sub)
+        .bind(item.try_get::<Option<String>, _>("notes")?)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("UPDATE orders SET sale_id = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2")
+        .bind(ctx.tenant_id)
+        .bind(payload.order_id)
+        .bind(sale_id)
+        .execute(&mut *tx)
+        .await?;
+
+    write_audit_log(
+        &mut tx,
+        Some(ctx.tenant_id),
+        Some(auth.user_id),
+        "order.converted_to_sale",
+        "Order",
+        Some(payload.order_id),
+        None,
+        Some(json!({ "sale_id": sale_id, "reference_number": sale_ref })),
+        auth.request_id.as_deref(),
+        auth.client_ip.as_deref(),
+        auth.user_agent.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::success(
+        json!({
+            "order_id": payload.order_id,
+            "sale_id": sale_id,
+            "reference_number": sale_ref,
+            "status": "open",
+        }),
+        Some("Order converted to POS sale."),
+        StatusCode::CREATED,
+    ))
+}
+
+pub async fn list_table_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Query(query): Query<TableListQuery>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT s.id, s.outlet_id, s.table_id, t.name AS table_name, s.booking_id,
+               s.session_code, s.status, s.guest_count, s.started_at, s.ended_at
+        FROM table_sessions s
+        LEFT JOIN tables t ON t.id = s.table_id
+        WHERE s.tenant_id = $1
+          AND ($2::uuid IS NULL OR s.outlet_id = $2::uuid)
+        ORDER BY s.started_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.outlet_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let started: Option<DateTime<Utc>> = r.try_get("started_at").ok();
+            let ended: Option<DateTime<Utc>> = r.try_get("ended_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "outlet_id": r.try_get::<Uuid, _>("outlet_id").ok(),
+                "table_id": r.try_get::<Uuid, _>("table_id").ok(),
+                "table_name": r.try_get::<Option<String>, _>("table_name").ok().flatten(),
+                "booking_id": r.try_get::<Option<Uuid>, _>("booking_id").ok().flatten(),
+                "session_code": r.try_get::<String, _>("session_code").ok(),
+                "status": r.try_get::<String, _>("status").ok(),
+                "guest_count": r.try_get::<i32, _>("guest_count").unwrap_or(1),
+                "started_at": started.map(|d| d.to_rfc3339()),
+                "ended_at": ended.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn create_table_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateTableSessionRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let (id, code) = open_table_session_inner(
+        &mut tx,
+        ctx.tenant_id,
+        payload.outlet_id,
+        payload.table_id,
+        payload.booking_id,
+        payload.guest_count.unwrap_or(2),
+        Some(auth.user_id),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::success(
+        json!({ "id": id, "session_code": code, "status": "active" }),
+        Some("Table session started."),
+        StatusCode::CREATED,
+    ))
+}
+
+pub async fn checkout_table_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(session_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("table.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let table_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT table_id FROM table_sessions WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(session_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let tid = table_id.ok_or_else(|| AppError::not_found("Table session not found.", "SESSION_NOT_FOUND"))?;
+    sqlx::query(
+        "UPDATE table_sessions SET status = 'closed', ended_at = NOW(), updated_at = NOW() WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(session_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("UPDATE tables SET status = 'available', updated_at = NOW() WHERE tenant_id = $1 AND id = $2")
+        .bind(ctx.tenant_id)
+        .bind(tid)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "session_id": session_id, "status": "closed" }),
+        Some("Table session checked out."),
+    ))
+}
+
+// ==========================================
+// PUBLIC QR TABLE ORDERING API + HTML PAGE
+// ==========================================
+
+pub async fn public_table_show(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Response, AppError> {
+    let (table_id, _tenant_id, outlet_id, code, name, outlet_name, tenant_name) =
+        resolve_public_table_by_token(&state, &token).await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "table_id": table_id,
+            "outlet_id": outlet_id,
+            "table_code": code,
+            "table_name": name,
+            "outlet_name": outlet_name,
+            "business_name": tenant_name,
+        }),
+        None,
+    ))
+}
+
+pub async fn public_table_menu(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Response, AppError> {
+    let (_table_id, tenant_id, _outlet_id, _code, table_name, outlet_name, tenant_name) =
+        resolve_public_table_by_token(&state, &token).await?;
+
+    let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT p.id AS product_id, p.name AS product_name, p.description, c.name AS category_name,
+               pv.id AS variant_id, pv.name AS variant_name,
+               COALESCE(
+                   (SELECT pr.amount_minor FROM prices pr
+                    WHERE pr.tenant_id = $1 AND pr.product_variant_id = pv.id
+                    ORDER BY pr.effective_from DESC NULLS LAST LIMIT 1),
+                   0
+               ) AS price_minor
+        FROM products p
+        INNER JOIN product_variants pv ON pv.product_id = p.id AND pv.tenant_id = p.tenant_id
+        LEFT JOIN categories c ON c.id = p.category_id AND c.tenant_id = p.tenant_id
+        WHERE p.tenant_id = $1
+          AND p.is_active = true
+          AND p.is_available = true
+          AND pv.is_active = true
+        ORDER BY c.sort_order ASC NULLS LAST, p.name ASC, pv.name ASC
+        LIMIT 300
+        "#,
+    )
+    .bind(tenant_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let menu: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "product_id": r.try_get::<Uuid, _>("product_id").ok(),
+                "product_name": r.try_get::<String, _>("product_name").ok(),
+                "description": r.try_get::<Option<String>, _>("description").ok().flatten(),
+                "category_name": r.try_get::<Option<String>, _>("category_name").ok().flatten(),
+                "variant_id": r.try_get::<Uuid, _>("variant_id").ok(),
+                "variant_name": r.try_get::<String, _>("variant_name").ok(),
+                "price_minor": r.try_get::<i64, _>("price_minor").unwrap_or(0),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(
+        json!({
+            "business_name": tenant_name,
+            "outlet_name": outlet_name,
+            "table_name": table_name,
+            "items": menu,
+        }),
+        None,
+    ))
+}
+
+pub async fn public_table_submit_order(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Json(payload): Json<PublicSubmitOrderRequest>,
+) -> Result<Response, AppError> {
+    if payload.items.is_empty() {
+        return Err(AppError::validation_field("items", "Order must contain at least one item."));
+    }
+
+    let (table_id, tenant_id, outlet_id, _code, _table_name, _outlet_name, _tenant_name) =
+        resolve_public_table_by_token(&state, &token).await?;
+
+    let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
+    let (session_id, _) = open_table_session_inner(&mut tx, tenant_id, outlet_id, table_id, None, 1, None).await?;
+
+    let order_id = Uuid::now_v7();
+    let order_number = format!("ORD-{}", &order_id.to_string()[..8].to_uppercase());
+    let tracking_token = generate_opaque_secret(24);
+    let tracking_hash = sha256_hex(&tracking_token);
+
+    let mut subtotal_minor = 0_i64;
+    let mut prepared = Vec::with_capacity(payload.items.len());
+
+    for item in payload.items {
+        let qty = item.quantity.max(1);
+        let vr = sqlx::query(
+            r#"
+            SELECT p.name AS product_name, pv.name AS variant_name,
+                   COALESCE(
+                       (SELECT pr.amount_minor FROM prices pr
+                        WHERE pr.tenant_id = $1 AND pr.product_variant_id = pv.id
+                        ORDER BY pr.effective_from DESC NULLS LAST LIMIT 1),
+                       0
+                   ) AS price_minor
+            FROM product_variants pv
+            INNER JOIN products p ON p.id = pv.product_id AND p.tenant_id = pv.tenant_id
+            WHERE pv.tenant_id = $1 AND pv.id = $2
+            LIMIT 1
+            "#,
+        )
+        .bind(tenant_id)
+        .bind(item.product_variant_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::bad_request("Selected product variant not found.", "VARIANT_NOT_FOUND"))?;
+
+        let unit_price: i64 = vr.try_get("price_minor")?;
+        let line_sub = unit_price * i64::from(qty);
+        subtotal_minor += line_sub;
+        prepared.push((
+            item.product_variant_id,
+            vr.try_get::<String, _>("product_name")?,
+            vr.try_get::<String, _>("variant_name")?,
+            qty,
+            unit_price,
+            line_sub,
+            item.notes,
+            item.selected_modifiers,
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO orders (
+            id, tenant_id, outlet_id, table_id, table_session_id, order_number,
+            customer_name_snapshot, customer_contact_snapshot, status,
+            subtotal_minor, discount_minor, tax_minor, total_minor,
+            customer_notes, idempotency_key, public_tracking_token_hash,
+            source, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, 0, 0, $9, $10, $11, $12, 'qr_table', NOW(), NOW())
+        "#,
+    )
+    .bind(order_id)
+    .bind(tenant_id)
+    .bind(outlet_id)
+    .bind(table_id)
+    .bind(session_id)
+    .bind(&order_number)
+    .bind(payload.customer_name.as_deref())
+    .bind(payload.customer_contact.as_deref())
+    .bind(subtotal_minor)
+    .bind(payload.customer_notes.as_deref())
+    .bind(payload.idempotency_key.as_deref())
+    .bind(&tracking_hash)
+    .execute(&mut *tx)
+    .await?;
+
+    for (vid, pname, vname, qty, unit_price, line_sub, notes, mods) in prepared {
+        sqlx::query(
+            r#"
+            INSERT INTO order_items (
+                id, tenant_id, order_id, product_variant_id, product_name_snapshot,
+                variant_name_snapshot, quantity, unit_price_minor, subtotal_minor,
+                notes, selected_modifiers, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(tenant_id)
+        .bind(order_id)
+        .bind(vid)
+        .bind(&pname)
+        .bind(&vname)
+        .bind(qty)
+        .bind(unit_price)
+        .bind(line_sub)
+        .bind(&notes)
+        .bind(&mods)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::success(
+        json!({
+            "order_id": order_id,
+            "order_number": order_number,
+            "tracking_token": tracking_token,
+            "status": "pending",
+            "total_minor": subtotal_minor,
+        }),
+        Some("Order submitted."),
+        StatusCode::CREATED,
+    ))
+}
+
+pub async fn public_table_order_status(
+    State(state): State<AppState>,
+    Path((token, tracking_token)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    let (table_id, tenant_id, _outlet_id, _code, _table_name, _outlet_name, _tenant_name) =
+        resolve_public_table_by_token(&state, &token).await?;
+
+    let tracking_hash = sha256_hex(&tracking_token);
+    let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
+    let r = sqlx::query(
+        r#"
+        SELECT id, order_number, status, total_minor, created_at, updated_at
+        FROM orders
+        WHERE tenant_id = $1 AND table_id = $2 AND public_tracking_token_hash = $3
+        LIMIT 1
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(table_id)
+    .bind(&tracking_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Order tracking token not found.", "ORDER_NOT_FOUND"))?;
+    tx.commit().await?;
+
+    let created: DateTime<Utc> = r.try_get("created_at")?;
+    let updated: DateTime<Utc> = r.try_get("updated_at")?;
+    Ok(ApiResponse::ok(
+        json!({
+            "order_id": r.try_get::<Uuid, _>("id")?,
+            "order_number": r.try_get::<String, _>("order_number")?,
+            "status": r.try_get::<String, _>("status")?,
+            "total_minor": r.try_get::<i64, _>("total_minor")?,
+            "created_at": created.to_rfc3339(),
+            "updated_at": updated.to_rfc3339(),
+        }),
+        None,
+    ))
+}
+
+pub async fn public_order_html_page(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Response {
+    match resolve_public_table_by_token(&state, &token).await {
+        Ok((_, _, _, code, table_name, outlet_name, tenant_name)) => {
+            let safe_token = escape_html(&token);
+            let safe_biz = escape_html(&tenant_name);
+            let safe_outlet = escape_html(&outlet_name);
+            let safe_table = escape_html(&format!("{} ({})", table_name, code));
+            let html = format!(
+                r#"<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pesan Meja {safe_table} - {safe_biz}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+</head>
+<body class="bg-light">
+  <div class="container py-4" style="max-width: 720px;">
+    <div class="card shadow-sm border-0 mb-3">
+      <div class="card-body">
+        <span class="badge text-bg-primary mb-2">Pesan Mandiri QR</span>
+        <h1 class="h4 fw-bold mb-1">{safe_biz}</h1>
+        <p class="text-muted mb-0">{safe_outlet} &bull; <strong>{safe_table}</strong></p>
+      </div>
+    </div>
+    <div id="menu-root" class="vstack gap-2">Memuat daftar menu...</div>
+    <div class="card shadow-sm border-0 mt-3">
+      <div class="card-body">
+        <div class="mb-2">
+          <label class="form-label fw-semibold">Nama Pemesan</label>
+          <input id="cust-name" class="form-control" placeholder="Contoh: Ibu Sari" />
+        </div>
+        <button id="submit-btn" class="btn btn-primary w-100 fw-semibold">Kirim Pesanan</button>
+        <div id="order-status" class="mt-3"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const token = "{safe_token}";
+    const cart = new Map();
+    async function loadMenu() {{
+      const res = await fetch(`/api/v1/public/tables/${{encodeURIComponent(token)}}/menu`);
+      const json = await res.json();
+      const root = document.getElementById("menu-root");
+      const items = json?.data?.items || [];
+      if (!items.length) {{ root.textContent = "Menu belum tersedia."; return; }}
+      root.innerHTML = "";
+      for (const item of items) {{
+        const card = document.createElement("div");
+        card.className = "card border-0 shadow-sm";
+        card.innerHTML = `<div class="card-body d-flex justify-content-between align-items-center">
+          <div><div class="fw-semibold"></div><small class="text-muted"></small></div>
+          <div class="d-flex align-items-center gap-2"><span class="fw-bold">Rp ${{(item.price_minor/100).toLocaleString("id-ID")}}</span>
+          <button class="btn btn-sm btn-outline-primary">+</button></div></div>`;
+        card.querySelector(".fw-semibold").textContent = item.product_name + " - " + item.variant_name;
+        card.querySelector("small").textContent = item.category_name || "Menu";
+        card.querySelector("button").onclick = () => {{
+          cart.set(item.variant_id, (cart.get(item.variant_id) || 0) + 1);
+          document.getElementById("submit-btn").textContent = `Kirim Pesanan (${{Array.from(cart.values()).reduce((a,b)=>a+b,0)}} item)`;
+        }};
+        root.appendChild(card);
+      }}
+    }}
+    document.getElementById("submit-btn").onclick = async () => {{
+      if (!cart.size) return alert("Pilih minimal 1 menu.");
+      const items = Array.from(cart.entries()).map(([product_variant_id, quantity]) => ({{ product_variant_id, quantity }}));
+      const res = await fetch(`/api/v1/public/tables/${{encodeURIComponent(token)}}/orders`, {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{ customer_name: document.getElementById("cust-name").value || "Tamu Meja", items }})
+      }});
+      const json = await res.json();
+      const box = document.getElementById("order-status");
+      box.className = res.ok ? "alert alert-success mt-3" : "alert alert-danger mt-3";
+      box.textContent = res.ok ? `Pesanan #${{json.data.order_number}} berhasil dikirim!` : (json.message || "Gagal mengirim pesanan.");
+      if (res.ok) cart.clear();
+    }};
+    loadMenu();
+  </script>
+</body>
+</html>"#
+            );
+            Html(html).into_response()
+        }
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            Html("<!doctype html><html><body style='font-family:sans-serif;padding:40px'><h2>QR Meja Tidak Valid</h2><p>Link meja tidak ditemukan atau sudah dinonaktifkan.</p></body></html>".to_string()),
+        )
+            .into_response(),
+    }
+}

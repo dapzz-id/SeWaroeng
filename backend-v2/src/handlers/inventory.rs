@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::Row;
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize)]
@@ -32,6 +32,38 @@ pub struct InventoryItemsQuery {
     pub location_id: Option<Uuid>,
     pub search: Option<String>,
     pub per_page: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateInventoryItemRequest {
+    pub product_variant_id: Option<Uuid>,
+    pub sku: Option<String>,
+    pub name: String,
+    pub item_type: Option<String>,
+    pub base_unit: Option<String>,
+    pub allow_negative_stock: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateThresholdRequest {
+    pub location_id: Uuid,
+    pub reorder_level: Decimal,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AvailabilityQuery {
+    pub location_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StockAdjustmentRequest {
+    pub inventory_item_id: Uuid,
+    pub location_id: Uuid,
+    pub quantity: Decimal,
+    pub movement_type: Option<String>,
+    pub unit_cost_minor: Option<i64>,
+    pub reason: Option<String>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +86,136 @@ pub struct CreateOpnameItemInput {
     pub physical_quantity: Decimal,
     pub reason: Option<String>,
     pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTransferRequest {
+    pub source_location_id: Uuid,
+    pub destination_location_id: Uuid,
+    pub notes: Option<String>,
+    pub items: Vec<TransferItemInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransferItemInput {
+    pub inventory_item_id: Uuid,
+    pub quantity: Decimal,
+}
+
+/// Applies an immutable inventory movement + updates `inventory_item_locations`.
+pub async fn apply_inventory_delta(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    item_id: Uuid,
+    location_id: Uuid,
+    delta: Decimal,
+    movement_type: &str,
+    reference_type: Option<&str>,
+    reference_id: Option<Uuid>,
+    reason: Option<&str>,
+    note: Option<&str>,
+    user_id: Option<Uuid>,
+) -> Result<(Uuid, Decimal, Decimal), AppError> {
+    let item_row = sqlx::query(
+        "SELECT base_unit, allow_negative_stock FROM inventory_items WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(tenant_id)
+    .bind(item_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Inventory item not found.", "INVENTORY_ITEM_NOT_FOUND"))?;
+
+    let unit: String = item_row.try_get("base_unit")?;
+    let allow_neg: bool = item_row.try_get("allow_negative_stock")?;
+
+    let existing = sqlx::query(
+        r#"
+        SELECT id, on_hand, reserved
+        FROM inventory_item_locations
+        WHERE tenant_id = $1 AND inventory_item_id = $2 AND location_id = $3
+        FOR UPDATE
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(item_id)
+    .bind(location_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    let before_on_hand = existing
+        .as_ref()
+        .and_then(|r| r.try_get::<Decimal, _>("on_hand").ok())
+        .unwrap_or(Decimal::ZERO);
+    let after_on_hand = before_on_hand + delta;
+
+    if after_on_hand < Decimal::ZERO && !allow_neg {
+        return Err(AppError::bad_request(
+            format!("Insufficient stock. Current: {before_on_hand}, Delta: {delta}"),
+            "INSUFFICIENT_STOCK",
+        ));
+    }
+
+    if let Some(ref row) = existing {
+        let bal_id: Uuid = row.try_get("id")?;
+        sqlx::query("UPDATE inventory_item_locations SET on_hand = $1, updated_at = NOW() WHERE id = $2")
+            .bind(after_on_hand)
+            .bind(bal_id)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_item_locations (
+                id, tenant_id, inventory_item_id, location_id, on_hand, reserved, reorder_level, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, 0, 0, NOW(), NOW())
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(tenant_id)
+        .bind(item_id)
+        .bind(location_id)
+        .bind(after_on_hand)
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    let mov_id = Uuid::now_v7();
+    let mov_number = format!(
+        "INV-{}-{}",
+        Utc::now().format("%Y%m%d"),
+        &mov_id.to_string()[..6].to_uppercase()
+    );
+
+    sqlx::query(
+        r#"
+        INSERT INTO inventory_movements (
+            id, tenant_id, movement_number, inventory_item_id, location_id,
+            movement_type, quantity_delta, unit, before_on_hand, after_on_hand,
+            reference_type, reference_id, reason, note, occurred_at, created_by, created_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), $15, NOW())
+        "#,
+    )
+    .bind(mov_id)
+    .bind(tenant_id)
+    .bind(&mov_number)
+    .bind(item_id)
+    .bind(location_id)
+    .bind(movement_type)
+    .bind(delta)
+    .bind(&unit)
+    .bind(before_on_hand)
+    .bind(after_on_hand)
+    .bind(reference_type)
+    .bind(reference_id)
+    .bind(reason.map(|r| r.chars().take(100).collect::<String>()))
+    .bind(note)
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok((mov_id, before_on_hand, after_on_hand))
 }
 
 pub async fn list_locations(
@@ -99,6 +261,40 @@ pub async fn list_locations(
         .collect();
 
     Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn show_location(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(location_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let r = sqlx::query(
+        "SELECT id, tenant_id, outlet_id, name, code, type, is_active FROM inventory_locations WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(location_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Location not found.", "LOCATION_NOT_FOUND"))?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": r.try_get::<Uuid, _>("id")?,
+            "tenant_id": r.try_get::<Uuid, _>("tenant_id")?,
+            "outlet_id": r.try_get::<Option<Uuid>, _>("outlet_id")?,
+            "name": r.try_get::<String, _>("name")?,
+            "code": r.try_get::<String, _>("code")?,
+            "type": r.try_get::<String, _>("type")?,
+            "is_active": r.try_get::<bool, _>("is_active")?,
+        }),
+        None,
+    ))
 }
 
 pub async fn create_location(
@@ -261,6 +457,363 @@ pub async fn list_items(
         json!({ "current_page": 1, "last_page": 1, "per_page": limit }),
         None,
         StatusCode::OK,
+    ))
+}
+
+pub async fn create_item(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateInventoryItemRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.adjust")?;
+
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err(AppError::validation_field("name", "Item name is required."));
+    }
+
+    let id = Uuid::now_v7();
+    let item_type = payload.item_type.as_deref().unwrap_or("sellable");
+    let base_unit = payload.base_unit.as_deref().unwrap_or("piece");
+    let allow_neg = payload.allow_negative_stock.unwrap_or(false);
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO inventory_items (
+            id, tenant_id, product_variant_id, sku, name, item_type, production_mode, base_unit, status, allow_negative_stock, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, 'stocked', $7, 'active', $8, NOW(), NOW())
+        "#,
+    )
+    .bind(id)
+    .bind(ctx.tenant_id)
+    .bind(payload.product_variant_id)
+    .bind(&payload.sku)
+    .bind(name)
+    .bind(item_type)
+    .bind(base_unit)
+    .bind(allow_neg)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::created(
+        json!({
+            "id": id,
+            "tenant_id": ctx.tenant_id,
+            "sku": payload.sku,
+            "name": name,
+            "item_type": item_type,
+            "base_unit": base_unit,
+            "status": "active",
+            "allow_negative_stock": allow_neg,
+        }),
+        Some("Inventory item created."),
+    ))
+}
+
+pub async fn show_item(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(item_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let row = sqlx::query(
+        "SELECT id, tenant_id, product_variant_id, sku, name, item_type, base_unit, status, allow_negative_stock FROM inventory_items WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(item_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Inventory item not found.", "INVENTORY_ITEM_NOT_FOUND"))?;
+
+    let balances = sqlx::query(
+        r#"
+        SELECT il.location_id, l.name AS location_name, l.code AS location_code, l.type AS location_type,
+               il.on_hand::FLOAT8 AS on_hand, il.reserved::FLOAT8 AS reserved, il.reorder_level::FLOAT8 AS reorder_level
+        FROM inventory_item_locations il
+        INNER JOIN inventory_locations l ON l.id = il.location_id AND l.tenant_id = il.tenant_id
+        WHERE il.tenant_id = $1 AND il.inventory_item_id = $2
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(item_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let loc_list: Vec<Value> = balances
+        .into_iter()
+        .map(|l| {
+            let on_hand: f64 = l.try_get("on_hand").unwrap_or(0.0);
+            let reserved: f64 = l.try_get("reserved").unwrap_or(0.0);
+            let reorder: f64 = l.try_get("reorder_level").unwrap_or(0.0);
+            let avail = on_hand - reserved;
+            json!({
+                "location_id": l.try_get::<Uuid, _>("location_id").ok(),
+                "location_name": l.try_get::<Option<String>, _>("location_name").ok().flatten(),
+                "location_code": l.try_get::<Option<String>, _>("location_code").ok().flatten(),
+                "location_type": l.try_get::<Option<String>, _>("location_type").ok().flatten(),
+                "on_hand": on_hand,
+                "reserved": reserved,
+                "available": avail,
+                "reorder_level": reorder,
+                "is_low_stock": avail <= reorder,
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": row.try_get::<Uuid, _>("id")?,
+            "tenant_id": row.try_get::<Uuid, _>("tenant_id")?,
+            "product_variant_id": row.try_get::<Option<Uuid>, _>("product_variant_id")?,
+            "sku": row.try_get::<Option<String>, _>("sku")?,
+            "name": row.try_get::<String, _>("name")?,
+            "item_type": row.try_get::<String, _>("item_type")?,
+            "base_unit": row.try_get::<String, _>("base_unit")?,
+            "status": row.try_get::<String, _>("status")?,
+            "allow_negative_stock": row.try_get::<bool, _>("allow_negative_stock")?,
+            "location_balances": loc_list,
+        }),
+        None,
+    ))
+}
+
+pub async fn item_movements(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(item_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT m.id, m.movement_number, m.location_id, l.name AS location_name,
+               m.movement_type, m.quantity_delta::FLOAT8 AS quantity_delta, m.unit,
+               m.before_on_hand::FLOAT8 AS before_on_hand, m.after_on_hand::FLOAT8 AS after_on_hand,
+               m.reason, m.note, m.occurred_at
+        FROM inventory_movements m
+        LEFT JOIN inventory_locations l ON l.id = m.location_id AND l.tenant_id = m.tenant_id
+        WHERE m.tenant_id = $1 AND m.inventory_item_id = $2
+        ORDER BY m.occurred_at DESC
+        LIMIT 100
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(item_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let occurred: Option<DateTime<Utc>> = r.try_get("occurred_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "movement_number": r.try_get::<String, _>("movement_number").ok(),
+                "location_id": r.try_get::<Uuid, _>("location_id").ok(),
+                "location_name": r.try_get::<Option<String>, _>("location_name").ok().flatten(),
+                "movement_type": r.try_get::<String, _>("movement_type").ok(),
+                "quantity_delta": r.try_get::<f64, _>("quantity_delta").unwrap_or(0.0),
+                "unit": r.try_get::<String, _>("unit").ok(),
+                "before_on_hand": r.try_get::<f64, _>("before_on_hand").unwrap_or(0.0),
+                "after_on_hand": r.try_get::<f64, _>("after_on_hand").unwrap_or(0.0),
+                "reason": r.try_get::<Option<String>, _>("reason").ok().flatten(),
+                "note": r.try_get::<Option<String>, _>("note").ok().flatten(),
+                "occurred_at": occurred.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn update_threshold(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(item_id): Path<Uuid>,
+    Json(payload): Json<UpdateThresholdRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.threshold.manage")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO inventory_item_locations (id, tenant_id, inventory_item_id, location_id, on_hand, reserved, reorder_level, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, 0, 0, $5, NOW(), NOW())
+        ON CONFLICT (tenant_id, inventory_item_id, location_id)
+        DO UPDATE SET reorder_level = EXCLUDED.reorder_level, updated_at = NOW()
+        "#,
+    )
+    .bind(Uuid::now_v7())
+    .bind(ctx.tenant_id)
+    .bind(item_id)
+    .bind(payload.location_id)
+    .bind(payload.reorder_level)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "inventory_item_id": item_id, "location_id": payload.location_id, "reorder_level": payload.reorder_level }),
+        Some("Reorder threshold updated."),
+    ))
+}
+
+pub async fn availability(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Query(query): Query<AvailabilityQuery>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT il.inventory_item_id, ii.name AS item_name, ii.base_unit,
+               il.location_id, il.on_hand::FLOAT8 AS on_hand, il.reserved::FLOAT8 AS reserved,
+               (il.on_hand - il.reserved)::FLOAT8 AS available, il.reorder_level::FLOAT8 AS reorder_level
+        FROM inventory_item_locations il
+        INNER JOIN inventory_items ii ON ii.id = il.inventory_item_id AND ii.tenant_id = il.tenant_id
+        WHERE il.tenant_id = $1
+          AND ($2::uuid IS NULL OR il.location_id = $2::uuid)
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(query.location_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "inventory_item_id": r.try_get::<Uuid, _>("inventory_item_id").ok(),
+                "item_name": r.try_get::<String, _>("item_name").ok(),
+                "base_unit": r.try_get::<String, _>("base_unit").ok(),
+                "location_id": r.try_get::<Uuid, _>("location_id").ok(),
+                "on_hand": r.try_get::<f64, _>("on_hand").unwrap_or(0.0),
+                "reserved": r.try_get::<f64, _>("reserved").unwrap_or(0.0),
+                "available": r.try_get::<f64, _>("available").unwrap_or(0.0),
+                "reorder_level": r.try_get::<f64, _>("reorder_level").unwrap_or(0.0),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn store_opening_balance(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<StockAdjustmentRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.adjust")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let (mov_id, before_qty, after_qty) = apply_inventory_delta(
+        &mut tx,
+        ctx.tenant_id,
+        payload.inventory_item_id,
+        payload.location_id,
+        payload.quantity,
+        "opening_balance",
+        None,
+        None,
+        payload.reason.as_deref().or(Some("Opening balance")),
+        payload.note.as_deref(),
+        Some(auth.user_id),
+    )
+    .await?;
+
+    if let Some(cost) = payload.unit_cost_minor {
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_cost_states (id, tenant_id, inventory_item_id, location_id, average_cost_minor, last_movement_id, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, NOW())
+            ON CONFLICT (tenant_id, inventory_item_id, location_id)
+            DO UPDATE SET average_cost_minor = EXCLUDED.average_cost_minor, last_movement_id = EXCLUDED.last_movement_id, updated_at = NOW()
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(ctx.tenant_id)
+        .bind(payload.inventory_item_id)
+        .bind(payload.location_id)
+        .bind(cost.max(0))
+        .bind(mov_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(ApiResponse::created(
+        json!({
+            "movement_id": mov_id,
+            "before_on_hand": before_qty,
+            "after_on_hand": after_qty,
+        }),
+        Some("Opening balance recorded."),
+    ))
+}
+
+pub async fn store_adjustment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<StockAdjustmentRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.adjust")?;
+
+    let m_type = payload.movement_type.as_deref().unwrap_or(if payload.quantity >= Decimal::ZERO {
+        "adjustment_in"
+    } else {
+        "adjustment_out"
+    });
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let (mov_id, before_qty, after_qty) = apply_inventory_delta(
+        &mut tx,
+        ctx.tenant_id,
+        payload.inventory_item_id,
+        payload.location_id,
+        payload.quantity,
+        m_type,
+        None,
+        None,
+        payload.reason.as_deref().or(Some("Manual adjustment")),
+        payload.note.as_deref(),
+        Some(auth.user_id),
+    )
+    .await?;
+
+    tx.commit().await?;
+    Ok(ApiResponse::created(
+        json!({
+            "movement_id": mov_id,
+            "before_on_hand": before_qty,
+            "after_on_hand": after_qty,
+        }),
+        Some("Stock adjustment recorded."),
     ))
 }
 
@@ -598,9 +1151,8 @@ pub async fn approve_opname(
 
     let items = sqlx::query(
         r#"
-        SELECT oi.inventory_item_id, oi.physical_quantity, oi.reason, oi.notes, ii.base_unit
+        SELECT oi.inventory_item_id, oi.physical_quantity, oi.reason, oi.notes
         FROM stock_opname_items oi
-        INNER JOIN inventory_items ii ON ii.id = oi.inventory_item_id AND ii.tenant_id = oi.tenant_id
         WHERE oi.tenant_id = $1 AND oi.opname_id = $2
         "#,
     )
@@ -612,90 +1164,34 @@ pub async fn approve_opname(
     for row in items {
         let item_id: Uuid = row.try_get("inventory_item_id")?;
         let physical_qty: Decimal = row.try_get("physical_quantity")?;
-        let unit: String = row.try_get("base_unit")?;
         let reason: Option<String> = row.try_get("reason")?;
         let notes: Option<String> = row.try_get("notes")?;
 
-        let existing_bal = sqlx::query(
-            r#"
-            SELECT id, on_hand
-            FROM inventory_item_locations
-            WHERE tenant_id = $1 AND inventory_item_id = $2 AND location_id = $3
-            FOR UPDATE
-            "#,
+        let current_on_hand: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(on_hand, 0) FROM inventory_item_locations WHERE tenant_id = $1 AND inventory_item_id = $2 AND location_id = $3 LIMIT 1",
         )
         .bind(ctx.tenant_id)
         .bind(item_id)
         .bind(location_id)
         .fetch_optional(&mut *tx)
-        .await?;
+        .await?
+        .unwrap_or(Decimal::ZERO);
 
-        let before_on_hand = if let Some(ref b) = existing_bal {
-            b.try_get::<Decimal, _>("on_hand")?
-        } else {
-            Decimal::ZERO
-        };
-
-        if let Some(ref b) = existing_bal {
-            let bal_id: Uuid = b.try_get("id")?;
-            sqlx::query(
-                "UPDATE inventory_item_locations SET on_hand = $1, updated_at = NOW() WHERE id = $2",
-            )
-            .bind(physical_qty)
-            .bind(bal_id)
-            .execute(&mut *tx)
-            .await?;
-        } else {
-            sqlx::query(
-                r#"
-                INSERT INTO inventory_item_locations (
-                    id, tenant_id, inventory_item_id, location_id, on_hand, reserved, reorder_level, created_at, updated_at
-                )
-                VALUES ($1, $2, $3, $4, $5, 0, 0, NOW(), NOW())
-                "#,
-            )
-            .bind(Uuid::now_v7())
-            .bind(ctx.tenant_id)
-            .bind(item_id)
-            .bind(location_id)
-            .bind(physical_qty)
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        let delta = physical_qty - before_on_hand;
+        let delta = physical_qty - current_on_hand;
         if delta != Decimal::ZERO {
-            let mov_id = Uuid::now_v7();
-            let mov_number = format!(
-                "INV-{}-{}",
-                Utc::now().format("%Y%m%d"),
-                &mov_id.to_string()[..6].to_uppercase()
-            );
-
-            sqlx::query(
-                r#"
-                INSERT INTO inventory_movements (
-                    id, tenant_id, movement_number, inventory_item_id, location_id,
-                    movement_type, quantity_delta, unit, before_on_hand, after_on_hand,
-                    reference_type, reference_id, reason, note, occurred_at, created_by, created_at
-                )
-                VALUES ($1, $2, $3, $4, $5, 'stock_opname', $6, $7, $8, $9, 'stock_opname', $10, $11, $12, NOW(), $13, NOW())
-                "#,
+            apply_inventory_delta(
+                &mut tx,
+                ctx.tenant_id,
+                item_id,
+                location_id,
+                delta,
+                "stock_opname",
+                Some("stock_opname"),
+                Some(opname_id),
+                reason.as_deref().or(Some("Stock opname approval")),
+                notes.as_deref(),
+                Some(auth.user_id),
             )
-            .bind(mov_id)
-            .bind(ctx.tenant_id)
-            .bind(&mov_number)
-            .bind(item_id)
-            .bind(location_id)
-            .bind(delta)
-            .bind(&unit)
-            .bind(before_on_hand)
-            .bind(physical_qty)
-            .bind(opname_id)
-            .bind(reason.as_deref().unwrap_or("Stock opname approval"))
-            .bind(notes)
-            .bind(auth.user_id)
-            .execute(&mut *tx)
             .await?;
         }
     }
@@ -740,5 +1236,315 @@ pub async fn approve_opname(
             "approved_at": approved_at.to_rfc3339(),
         }),
         Some("Stock opname approved and stock levels reconciled."),
+    ))
+}
+
+pub async fn list_transfers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        r#"
+        SELECT t.id, t.transfer_number, t.source_location_id, l1.name AS source_name,
+               t.destination_location_id, l2.name AS dest_name, t.status, t.notes, t.created_at
+        FROM stock_transfers t
+        LEFT JOIN inventory_locations l1 ON l1.id = t.source_location_id AND l1.tenant_id = t.tenant_id
+        LEFT JOIN inventory_locations l2 ON l2.id = t.destination_location_id AND l2.tenant_id = t.tenant_id
+        WHERE t.tenant_id = $1
+        ORDER BY t.created_at DESC
+        LIMIT 50
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            let created: Option<DateTime<Utc>> = r.try_get("created_at").ok().flatten();
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "transfer_number": r.try_get::<String, _>("transfer_number").ok(),
+                "source_location_id": r.try_get::<Uuid, _>("source_location_id").ok(),
+                "source_location_name": r.try_get::<Option<String>, _>("source_name").ok().flatten(),
+                "destination_location_id": r.try_get::<Uuid, _>("destination_location_id").ok(),
+                "destination_location_name": r.try_get::<Option<String>, _>("dest_name").ok().flatten(),
+                "status": r.try_get::<String, _>("status").ok(),
+                "notes": r.try_get::<Option<String>, _>("notes").ok().flatten(),
+                "created_at": created.map(|d| d.to_rfc3339()),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn create_transfer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateTransferRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.transfer.create")?;
+
+    if payload.source_location_id == payload.destination_location_id {
+        return Err(AppError::validation_field(
+            "destination_location_id",
+            "Source and destination locations must differ.",
+        ));
+    }
+    if payload.items.is_empty() {
+        return Err(AppError::validation_field("items", "At least one item is required."));
+    }
+
+    let id = Uuid::now_v7();
+    let num = format!(
+        "TRF-{}-{}",
+        Utc::now().format("%Y%m%d"),
+        &id.to_string()[..6].to_uppercase()
+    );
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        r#"
+        INSERT INTO stock_transfers (
+            id, tenant_id, transfer_number, source_location_id, destination_location_id,
+            status, notes, requested_by, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, NOW(), NOW())
+        "#,
+    )
+    .bind(id)
+    .bind(ctx.tenant_id)
+    .bind(&num)
+    .bind(payload.source_location_id)
+    .bind(payload.destination_location_id)
+    .bind(&payload.notes)
+    .bind(auth.user_id)
+    .execute(&mut *tx)
+    .await?;
+
+    for item in &payload.items {
+        sqlx::query(
+            r#"
+            INSERT INTO stock_transfer_items (id, tenant_id, transfer_id, inventory_item_id, quantity, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(ctx.tenant_id)
+        .bind(id)
+        .bind(item.inventory_item_id)
+        .bind(item.quantity)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    Ok(ApiResponse::created(
+        json!({ "id": id, "transfer_number": num, "status": "draft" }),
+        Some("Stock transfer created."),
+    ))
+}
+
+pub async fn show_transfer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(transfer_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.view")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let t = sqlx::query(
+        "SELECT id, transfer_number, source_location_id, destination_location_id, status, notes, created_at FROM stock_transfers WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(transfer_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Stock transfer not found.", "TRANSFER_NOT_FOUND"))?;
+
+    let item_rows = sqlx::query(
+        r#"
+        SELECT ti.id, ti.inventory_item_id, ii.name AS item_name, ii.base_unit, ti.quantity::FLOAT8 AS quantity
+        FROM stock_transfer_items ti
+        INNER JOIN inventory_items ii ON ii.id = ti.inventory_item_id AND ii.tenant_id = ti.tenant_id
+        WHERE ti.tenant_id = $1 AND ti.transfer_id = $2
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(transfer_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let items: Vec<Value> = item_rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "inventory_item_id": r.try_get::<Uuid, _>("inventory_item_id").ok(),
+                "item_name": r.try_get::<String, _>("item_name").ok(),
+                "unit": r.try_get::<String, _>("base_unit").ok(),
+                "quantity": r.try_get::<f64, _>("quantity").unwrap_or(0.0),
+            })
+        })
+        .collect();
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": t.try_get::<Uuid, _>("id")?,
+            "transfer_number": t.try_get::<String, _>("transfer_number")?,
+            "source_location_id": t.try_get::<Uuid, _>("source_location_id")?,
+            "destination_location_id": t.try_get::<Uuid, _>("destination_location_id")?,
+            "status": t.try_get::<String, _>("status")?,
+            "notes": t.try_get::<Option<String>, _>("notes")?,
+            "items": items,
+        }),
+        None,
+    ))
+}
+
+pub async fn dispatch_transfer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(transfer_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.transfer.approve")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let t = sqlx::query(
+        "SELECT source_location_id, status FROM stock_transfers WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(transfer_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Transfer not found.", "TRANSFER_NOT_FOUND"))?;
+
+    let status: String = t.try_get("status")?;
+    if status != "draft" && status != "pending" {
+        return Err(AppError::bad_request("Transfer already dispatched.", "INVALID_STATUS"));
+    }
+    let source_id: Uuid = t.try_get("source_location_id")?;
+
+    let items = sqlx::query(
+        "SELECT inventory_item_id, quantity FROM stock_transfer_items WHERE tenant_id = $1 AND transfer_id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(transfer_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for row in items {
+        let item_id: Uuid = row.try_get("inventory_item_id")?;
+        let qty: Decimal = row.try_get("quantity")?;
+        apply_inventory_delta(
+            &mut tx,
+            ctx.tenant_id,
+            item_id,
+            source_id,
+            -qty,
+            "transfer_out",
+            Some("stock_transfer"),
+            Some(transfer_id),
+            Some("Transfer dispatch"),
+            None,
+            Some(auth.user_id),
+        )
+        .await?;
+    }
+
+    sqlx::query(
+        "UPDATE stock_transfers SET status = 'in_transit', approved_by = $1, dispatched_at = NOW(), updated_at = NOW() WHERE id = $2",
+    )
+    .bind(auth.user_id)
+    .bind(transfer_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "id": transfer_id, "status": "in_transit" }),
+        Some("Stock transfer dispatched."),
+    ))
+}
+
+pub async fn receive_transfer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(transfer_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("inventory.transfer.receive")?;
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let t = sqlx::query(
+        "SELECT destination_location_id, status FROM stock_transfers WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(transfer_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Transfer not found.", "TRANSFER_NOT_FOUND"))?;
+
+    let status: String = t.try_get("status")?;
+    if status != "in_transit" {
+        return Err(AppError::bad_request("Transfer must be in_transit before receiving.", "INVALID_STATUS"));
+    }
+    let dest_id: Uuid = t.try_get("destination_location_id")?;
+
+    let items = sqlx::query(
+        "SELECT inventory_item_id, quantity FROM stock_transfer_items WHERE tenant_id = $1 AND transfer_id = $2",
+    )
+    .bind(ctx.tenant_id)
+    .bind(transfer_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for row in items {
+        let item_id: Uuid = row.try_get("inventory_item_id")?;
+        let qty: Decimal = row.try_get("quantity")?;
+        apply_inventory_delta(
+            &mut tx,
+            ctx.tenant_id,
+            item_id,
+            dest_id,
+            qty,
+            "transfer_in",
+            Some("stock_transfer"),
+            Some(transfer_id),
+            Some("Transfer receipt"),
+            None,
+            Some(auth.user_id),
+        )
+        .await?;
+    }
+
+    sqlx::query(
+        "UPDATE stock_transfers SET status = 'received', received_by = $1, received_at = NOW(), updated_at = NOW() WHERE id = $2",
+    )
+    .bind(auth.user_id)
+    .bind(transfer_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({ "id": transfer_id, "status": "received" }),
+        Some("Stock transfer received."),
     ))
 }

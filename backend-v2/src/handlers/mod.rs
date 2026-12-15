@@ -1,7 +1,16 @@
 pub mod auth;
 pub mod catalog;
+pub mod customers_loyalty;
+pub mod dashboard_ai;
+pub mod employees;
+pub mod finance;
 pub mod health;
 pub mod inventory;
+pub mod payments;
 pub mod platform;
-pub mod proxy;
+pub mod pos;
+pub mod purchasing;
+pub mod recipes;
+pub mod shifts;
+pub mod tables_orders;
 pub mod tenants;

@@ -76,3 +76,50 @@ pub async fn write_audit_log(
 
     Ok(())
 }
+
+/// Ensures the standard Indonesian double-entry Chart of Accounts exists for a tenant.
+/// Must be called inside a tenant-scoped transaction (`begin_tenant_tx`).
+pub async fn ensure_default_accounts(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+) -> Result<(), AppError> {
+    let existing_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE tenant_id = $1")
+            .bind(tenant_id)
+            .fetch_one(&mut **tx)
+            .await?;
+
+    if existing_count > 0 {
+        return Ok(());
+    }
+
+    let defaults = [
+        ("1000", "Kas Tunai", "asset"),
+        ("1100", "Bank & Kliring Non-Tunai", "asset"),
+        ("1200", "Persediaan Barang", "asset"),
+        ("3000", "Modal Pemilik", "equity"),
+        ("4000", "Pendapatan Penjualan", "revenue"),
+        ("4100", "Diskon & Retur Penjualan", "revenue"),
+        ("5000", "Harga Pokok Penjualan (HPP)", "expense"),
+        ("6000", "Beban Operasional", "expense"),
+    ];
+
+    for (code, name, acc_type) in defaults {
+        sqlx::query(
+            r#"
+            INSERT INTO accounts (id, tenant_id, code, name, type, is_system, is_active, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, true, true, NOW(), NOW())
+            ON CONFLICT (tenant_id, code) DO NOTHING
+            "#,
+        )
+        .bind(Uuid::now_v7())
+        .bind(tenant_id)
+        .bind(code)
+        .bind(name)
+        .bind(acc_type)
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    Ok(())
+}

@@ -118,6 +118,14 @@ pub fn generate_sanctum_token() -> (Uuid, String, String) {
     (token_id, plain_text_token, token_sha256)
 }
 
+pub fn generate_opaque_secret(len: usize) -> String {
+    OsRng
+        .sample_iter(&Alphanumeric)
+        .take(len)
+        .map(char::from)
+        .collect()
+}
+
 pub fn sha256_hex(secret: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(secret.as_bytes());

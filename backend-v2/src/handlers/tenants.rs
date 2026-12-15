@@ -1,5 +1,5 @@
 use crate::{
-    db::{begin_tenant_tx, write_audit_log},
+    db::{begin_tenant_tx, ensure_default_accounts, write_audit_log},
     error::AppError,
     middleware_auth::{AuthUserContext, TenantContext},
     response::ApiResponse,
@@ -271,6 +271,7 @@ pub async fn create_tenant(
     .execute(&mut *tx)
     .await?;
 
+    let loc_id = Uuid::now_v7();
     // Seed default inventory location for immediate POS & Stock Opname readiness
     sqlx::query(
         r#"
@@ -280,13 +281,21 @@ pub async fn create_tenant(
         VALUES ($1, $2, $3, $4, $5, 'outlet', true, NOW(), NOW())
         "#,
     )
-    .bind(Uuid::now_v7())
+    .bind(loc_id)
     .bind(tenant_id)
     .bind(outlet_id)
     .bind(format!("Gudang {outlet_name}"))
     .bind(format!("LOC-{outlet_code}"))
     .execute(&mut *tx)
     .await?;
+
+    sqlx::query("UPDATE outlets SET default_pos_location_id = $1 WHERE id = $2")
+        .bind(loc_id)
+        .bind(outlet_id)
+        .execute(&mut *tx)
+        .await?;
+
+    ensure_default_accounts(&mut tx, tenant_id).await?;
 
     write_audit_log(
         &mut tx,
@@ -948,5 +957,159 @@ pub async fn update_outlet(
             "settings": settings,
         }),
         Some("Outlet updated successfully."),
+    ))
+}
+
+pub async fn tenant_context_info(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    Ok(ApiResponse::ok(
+        json!({
+            "tenant_id": ctx.tenant_id,
+            "tenant_name": ctx.tenant_name,
+            "role": ctx.role_slug,
+            "outlet_access": ctx.outlet_access,
+            "assigned_outlet_ids": ctx.assigned_outlet_ids,
+        }),
+        None,
+    ))
+}
+
+pub async fn verify_outlet_access(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(outlet_id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    if !ctx.can_access_outlet(outlet_id) {
+        return Err(AppError::forbidden(
+            "You do not have access to this outlet.",
+            "OUTLET_ACCESS_DENIED",
+        ));
+    }
+    let name: String = sqlx::query_scalar("SELECT name FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1")
+        .bind(ctx.tenant_id)
+        .bind(outlet_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "outlet_id": outlet_id,
+            "name": name,
+            "authorized": true,
+        }),
+        None,
+    ))
+}
+
+pub async fn owner_only_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    if !ctx.is_owner() {
+        return Err(AppError::forbidden(
+            "This action is restricted to tenant owners only.",
+            "OWNER_ONLY_ACTION",
+        ));
+    }
+    Ok(ApiResponse::ok(json!([]), Some("Owner action executed.")))
+}
+
+pub async fn pos_sell_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("pos.sell")?;
+    Ok(ApiResponse::ok(json!([]), Some("POS sell action executed.")))
+}
+
+pub async fn finance_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("finance.view")?;
+    Ok(ApiResponse::ok(json!([]), Some("Finance action executed.")))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTestRecordRequest {
+    pub name: String,
+    pub secret_data: Option<String>,
+}
+
+pub async fn list_test_records(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let rows = sqlx::query(
+        "SELECT id, tenant_id, name, secret_data FROM tenant_test_records WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 50",
+    )
+    .bind(ctx.tenant_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let list: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.try_get::<Uuid, _>("id").ok(),
+                "tenant_id": r.try_get::<Uuid, _>("tenant_id").ok(),
+                "name": r.try_get::<String, _>("name").ok(),
+                "secret_data": r.try_get::<Option<String>, _>("secret_data").ok().flatten(),
+            })
+        })
+        .collect();
+    Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn create_test_record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Json(payload): Json<CreateTestRecordRequest>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err(AppError::validation_field("name", "Name is required."));
+    }
+    let id = Uuid::now_v7();
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    sqlx::query(
+        "INSERT INTO tenant_test_records (id, tenant_id, name, secret_data, created_at, updated_at) VALUES ($1, $2, $3, $4, NOW(), NOW())",
+    )
+    .bind(id)
+    .bind(ctx.tenant_id)
+    .bind(name)
+    .bind(payload.secret_data.as_deref())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok(ApiResponse::success(
+        json!({
+            "id": id,
+            "tenant_id": ctx.tenant_id,
+            "name": name,
+            "secret_data": payload.secret_data,
+        }),
+        None,
+        StatusCode::CREATED,
     ))
 }

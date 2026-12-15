@@ -1,8 +1,8 @@
 [package]
 name = "sewaroeng-backend-v2"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
-description = "SeWaroeng Rust + Laravel Hybrid Backend (Axum + SQLx + PostgreSQL)"
+description = "SeWaroeng 100% Standalone Rust Backend (Axum + SQLx + PostgreSQL + Argon2id)"
 
 [dependencies]
 axum = { version = "0.8", features = ["macros"] }
@@ -17,6 +17,7 @@ argon2 = { version = "0.5", features = ["std"] }
 password-hash = "0.5"
 bcrypt = "0.17"
 sha2 = "0.10"
+hmac = "0.12"
 hex = "0.4"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
