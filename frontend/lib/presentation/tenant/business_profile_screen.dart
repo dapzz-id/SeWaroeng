@@ -26,6 +26,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
   late TextEditingController _postalCodeController;
   late TextEditingController _latController;
   late TextEditingController _lngController;
+  late TextEditingController _merchantQrisCtrl;
+  late TextEditingController _merchantQrisLabelCtrl;
 
   String _businessType = 'fnb';
   String _currency = 'IDR';
@@ -59,6 +61,12 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     );
     _lngController = TextEditingController(
       text: tenant.longitude?.toString() ?? '',
+    );
+    _merchantQrisCtrl = TextEditingController(
+      text: tenant.merchantQrisStatic,
+    );
+    _merchantQrisLabelCtrl = TextEditingController(
+      text: tenant.merchantQrisLabel,
     );
 
     _businessType = tenant.businessType;
@@ -94,6 +102,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
     _postalCodeController.dispose();
     _latController.dispose();
     _lngController.dispose();
+    _merchantQrisCtrl.dispose();
+    _merchantQrisLabelCtrl.dispose();
     super.dispose();
   }
 
@@ -132,6 +142,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
       'timezone': _timezone,
       'settings': {
         'enabled_modules': _enabledModules,
+        'merchant_qris_static': _merchantQrisCtrl.text.trim(),
+        'merchant_qris_label': _merchantQrisLabelCtrl.text.trim(),
       },
       if (_latController.text.isNotEmpty)
         'latitude': double.tryParse(_latController.text),
@@ -617,6 +629,42 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                                 ),
                               );
                             }),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
+
+                        _buildSectionCard(
+                          title: 'QRIS Statis Toko (Pembayaran Pelanggan)',
+                          children: [
+                            const Text(
+                              'Masukkan string QRIS statis milik toko Anda agar pelanggan bisa membayar via QRIS atau COD saat memesan. Dana QRIS masuk langsung ke merchant Anda.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textSecondary,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _merchantQrisLabelCtrl,
+                              decoration: _inputDecoration(
+                                'Nama Merchant QRIS Toko (Opsional)',
+                                Icons.store_outlined,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: _merchantQrisCtrl,
+                              maxLines: 3,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12.5,
+                              ),
+                              decoration: _inputDecoration(
+                                'Payload QRIS Statis EMVCo (000201010211...)',
+                                Icons.qr_code_2_rounded,
+                              ),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 24),

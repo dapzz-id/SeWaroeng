@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import QRCode from 'qrcode';
 import { calculateCRC16, convertStaticToDynamic, parseQrisMetadata } from '../src/qris.js';
 
 function tlv(tag, value) {
@@ -50,4 +51,14 @@ test('parseQrisMetadata rejects tampered checksum', () => {
   const tampered = sample.slice(0, -1) + (sample.endsWith('0') ? '1' : '0');
   const meta = parseQrisMetadata(tampered);
   assert.equal(meta.valid, false);
+});
+
+test('QRCode.toDataURL renders PNG payload for pickup QR codes', async () => {
+  const dataUrl = await QRCode.toDataURL('SWG-PICKUP:PKP-1234ABCD', {
+    width: 320,
+    margin: 2,
+    errorCorrectionLevel: 'M',
+  });
+  assert.ok(dataUrl.startsWith('data:image/png;base64,'));
+  assert.ok(dataUrl.length > 100);
 });

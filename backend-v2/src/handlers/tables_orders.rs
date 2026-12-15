@@ -1,6 +1,10 @@
 use crate::{
-    db::{begin_platform_tx, begin_tenant_tx, write_audit_log},
+    db::{begin_platform_tx, begin_tenant_tx, ensure_default_accounts, write_audit_log},
     error::AppError,
+    handlers::{
+        inventory::apply_inventory_delta,
+        platform::{convert_qris_via_node_or_fallback, render_qr_png_via_service},
+    },
     middleware_auth::{AuthUserContext, TenantContext},
     queue::enqueue_job_tx,
     response::ApiResponse,
@@ -14,6 +18,7 @@ use axum::{
     Json,
 };
 use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Row, Transaction};
@@ -119,7 +124,34 @@ pub struct PublicSubmitOrderRequest {
     pub customer_contact: Option<String>,
     pub customer_notes: Option<String>,
     pub idempotency_key: Option<String>,
+    pub payment_method: Option<String>,
     pub items: Vec<PublicOrderItemInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CompletePickupRequest {
+    pub cash_received_minor: Option<i64>,
+    pub notes: Option<String>,
+}
+
+pub fn normalize_pickup_code(raw: &str) -> String {
+    let trimmed = raw.trim().to_uppercase();
+    trimmed
+        .strip_prefix("SWG-PICKUP:")
+        .unwrap_or(&trimmed)
+        .trim()
+        .to_string()
+}
+
+pub fn validate_customer_payment_method(raw: Option<&str>) -> Result<&'static str, AppError> {
+    match raw.map(str::trim).unwrap_or("cod").to_lowercase().as_str() {
+        "" | "cod" => Ok("cod"),
+        "qris" => Ok("qris"),
+        _ => Err(AppError::validation_field(
+            "payment_method",
+            "Metode pembayaran pelanggan hanya mendukung QRIS atau COD.",
+        )),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1192,7 +1224,7 @@ pub async fn list_orders(
         SELECT o.id, o.outlet_id, o.table_id, t.name AS table_name, o.sale_id,
                o.order_number, o.customer_name_snapshot, o.customer_notes, o.status,
                o.subtotal_minor, o.discount_minor, o.tax_minor, o.total_minor,
-               o.source, o.created_at
+               o.source, o.payment_method, o.payment_status, o.pickup_code, o.created_at
         FROM orders o
         LEFT JOIN tables t ON t.id = o.table_id
         WHERE o.tenant_id = $1
@@ -1271,6 +1303,9 @@ pub async fn list_orders(
             "tax_minor": r.try_get::<i64, _>("tax_minor").unwrap_or(0),
             "total_minor": r.try_get::<i64, _>("total_minor").unwrap_or(0),
             "source": r.try_get::<String, _>("source").ok(),
+            "payment_method": r.try_get::<String, _>("payment_method").unwrap_or_else(|_| "cod".to_string()),
+            "payment_status": r.try_get::<String, _>("payment_status").unwrap_or_else(|_| "unpaid".to_string()),
+            "pickup_code": r.try_get::<Option<String>, _>("pickup_code").ok().flatten(),
             "items": items,
             "created_at": created.map(|d| d.to_rfc3339()),
         }));
@@ -1278,6 +1313,622 @@ pub async fn list_orders(
     tx.commit().await?;
 
     Ok(ApiResponse::ok(list, None))
+}
+
+pub async fn lookup_pickup_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(raw_code): Path<String>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("order.view")?;
+
+    let code = normalize_pickup_code(&raw_code);
+    if code.is_empty() {
+        return Err(AppError::validation_field(
+            "code",
+            "Kode QR pengambilan tidak boleh kosong.",
+        ));
+    }
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let order = sqlx::query(
+        r#"
+        SELECT o.id, o.outlet_id, o.table_id, t.name AS table_name, o.sale_id,
+               o.order_number, o.customer_name_snapshot, o.customer_contact_snapshot,
+               o.customer_notes, o.status, o.subtotal_minor, o.discount_minor,
+               o.tax_minor, o.total_minor, o.source, o.payment_method,
+               o.payment_status, o.pickup_code, o.paid_at, o.completed_at, o.created_at
+        FROM orders o
+        LEFT JOIN tables t ON t.id = o.table_id
+        WHERE o.tenant_id = $1
+          AND (UPPER(COALESCE(o.pickup_code, '')) = $2 OR UPPER(o.order_number) = $2)
+        LIMIT 1
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(&code)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| {
+        AppError::not_found(
+            "Pesanan dengan kode QR pengambilan tersebut tidak ditemukan.",
+            "PICKUP_ORDER_NOT_FOUND",
+        )
+    })?;
+
+    let oid: Uuid = order.try_get("id")?;
+    let item_rows = sqlx::query(
+        r#"
+        SELECT id, product_variant_id, product_name_snapshot, variant_name_snapshot,
+               quantity, unit_price_minor, subtotal_minor, notes, selected_modifiers
+        FROM order_items
+        WHERE tenant_id = $1 AND order_id = $2
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(oid)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let items: Vec<Value> = item_rows
+        .into_iter()
+        .map(|ir| {
+            let sel_mods = ir.try_get::<Option<Value>, _>("selected_modifiers").ok().flatten();
+            let modifiers = sel_mods.clone().unwrap_or_else(|| json!([]));
+            json!({
+                "id": ir.try_get::<Uuid, _>("id").ok(),
+                "product_variant_id": ir.try_get::<Uuid, _>("product_variant_id").ok(),
+                "product_name": ir.try_get::<String, _>("product_name_snapshot").ok(),
+                "variant_name": ir.try_get::<String, _>("variant_name_snapshot").ok(),
+                "quantity": ir.try_get::<i32, _>("quantity").unwrap_or(1),
+                "unit_price_minor": ir.try_get::<i64, _>("unit_price_minor").unwrap_or(0),
+                "subtotal_minor": ir.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
+                "notes": ir.try_get::<Option<String>, _>("notes").ok().flatten(),
+                "modifiers": modifiers,
+            })
+        })
+        .collect();
+
+    let paid_at: Option<DateTime<Utc>> = order.try_get("paid_at").ok().flatten();
+    let completed_at: Option<DateTime<Utc>> = order.try_get("completed_at").ok().flatten();
+    let created: Option<DateTime<Utc>> = order.try_get("created_at").ok();
+
+    Ok(ApiResponse::ok(
+        json!({
+            "id": oid,
+            "tenant_id": ctx.tenant_id,
+            "outlet_id": order.try_get::<Uuid, _>("outlet_id").ok(),
+            "table_id": order.try_get::<Option<Uuid>, _>("table_id").ok().flatten(),
+            "table_name": order.try_get::<Option<String>, _>("table_name").ok().flatten(),
+            "sale_id": order.try_get::<Option<Uuid>, _>("sale_id").ok().flatten(),
+            "order_number": order.try_get::<String, _>("order_number").ok(),
+            "pickup_code": order.try_get::<Option<String>, _>("pickup_code").ok().flatten(),
+            "customer_name": order.try_get::<Option<String>, _>("customer_name_snapshot").ok().flatten(),
+            "customer_contact": order.try_get::<Option<String>, _>("customer_contact_snapshot").ok().flatten(),
+            "customer_notes": order.try_get::<Option<String>, _>("customer_notes").ok().flatten(),
+            "status": order.try_get::<String, _>("status").ok(),
+            "payment_method": order.try_get::<String, _>("payment_method").unwrap_or_else(|_| "cod".to_string()),
+            "payment_status": order.try_get::<String, _>("payment_status").unwrap_or_else(|_| "unpaid".to_string()),
+            "subtotal_minor": order.try_get::<i64, _>("subtotal_minor").unwrap_or(0),
+            "discount_minor": order.try_get::<i64, _>("discount_minor").unwrap_or(0),
+            "tax_minor": order.try_get::<i64, _>("tax_minor").unwrap_or(0),
+            "total_minor": order.try_get::<i64, _>("total_minor").unwrap_or(0),
+            "paid_at": paid_at.map(|d| d.to_rfc3339()),
+            "completed_at": completed_at.map(|d| d.to_rfc3339()),
+            "created_at": created.map(|d| d.to_rfc3339()),
+            "items": items,
+        }),
+        None,
+    ))
+}
+
+pub async fn complete_pickup_order(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthUserContext,
+    Path(order_id): Path<Uuid>,
+    payload_opt: Option<Json<CompletePickupRequest>>,
+) -> Result<Response, AppError> {
+    let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
+    ctx.require_permission("order.manage")?;
+    let payload = payload_opt.map(|j| j.0);
+
+    let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    let order = sqlx::query(
+        r#"
+        SELECT id, outlet_id, customer_id, sale_id, order_number, pickup_code,
+               customer_name_snapshot, customer_notes, status,
+               subtotal_minor, discount_minor, tax_minor, total_minor,
+               payment_method, payment_status
+        FROM orders
+        WHERE tenant_id = $1 AND id = $2
+        FOR UPDATE
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(order_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Pesanan tidak ditemukan.", "ORDER_NOT_FOUND"))?;
+
+    let status: String = order.try_get("status")?;
+    let existing_sale_id: Option<Uuid> = order.try_get("sale_id").ok().flatten();
+    if status == "cancelled" {
+        return Err(AppError::conflict(
+            "Pesanan yang sudah dibatalkan tidak bisa diselesaikan.",
+            "ORDER_CANCELLED",
+        ));
+    }
+
+    // Idempotent return if already completed with sale/receipt
+    if status == "completed" {
+        if let Some(sid) = existing_sale_id {
+            let rcp_num: Option<String> = sqlx::query_scalar(
+                "SELECT receipt_number FROM receipts WHERE tenant_id = $1 AND sale_id = $2 LIMIT 1",
+            )
+            .bind(ctx.tenant_id)
+            .bind(sid)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let qnum: Option<String> = sqlx::query_scalar(
+                "SELECT queue_number FROM sales WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+            )
+            .bind(ctx.tenant_id)
+            .bind(sid)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+            tx.commit().await?;
+
+            return Ok(ApiResponse::ok(
+                json!({
+                    "order_id": order_id,
+                    "order_number": order.try_get::<String, _>("order_number").ok(),
+                    "pickup_code": order.try_get::<Option<String>, _>("pickup_code").ok().flatten(),
+                    "sale_id": sid,
+                    "receipt_number": rcp_num,
+                    "queue_number": qnum,
+                    "payment_method": order.try_get::<String, _>("payment_method").unwrap_or_else(|_| "cod".to_string()),
+                    "total_minor": order.try_get::<i64, _>("total_minor").unwrap_or(0),
+                    "status": "completed",
+                }),
+                Some("Pesanan sudah selesai sebelumnya."),
+            ));
+        }
+    }
+
+    let outlet_id: Uuid = order.try_get("outlet_id")?;
+    let customer_id: Option<Uuid> = order.try_get("customer_id").ok().flatten();
+    let order_number: String = order.try_get("order_number")?;
+    let pickup_code: Option<String> = order.try_get("pickup_code").ok().flatten();
+    let cust_name: Option<String> = order.try_get("customer_name_snapshot").ok().flatten();
+    let customer_notes: Option<String> = order.try_get("customer_notes").ok().flatten();
+    let subtotal_minor: i64 = order.try_get("subtotal_minor")?;
+    let discount_minor: i64 = order.try_get("discount_minor")?;
+    let tax_minor: i64 = order.try_get("tax_minor")?;
+    let total_minor: i64 = order.try_get("total_minor")?;
+    let order_pay_method: String = order
+        .try_get::<String, _>("payment_method")
+        .unwrap_or_else(|_| "cod".to_string());
+    let order_pay_status: String = order
+        .try_get::<String, _>("payment_status")
+        .unwrap_or_else(|_| "unpaid".to_string());
+
+    if order_pay_method == "qris" && order_pay_status != "paid" {
+        return Err(AppError::conflict(
+            "Pelanggan belum mengonfirmasi pembayaran QRIS untuk pesanan ini.",
+            "QRIS_NOT_CONFIRMED_YET",
+        ));
+    }
+
+    if order_pay_method == "cod" {
+        if let Some(cash_in) = payload.as_ref().and_then(|p| p.cash_received_minor) {
+            if cash_in < total_minor {
+                return Err(AppError::validation_field(
+                    "cash_received_minor",
+                    "Uang tunai COD yang diterima kurang dari total tagihan.",
+                ));
+            }
+        }
+    }
+
+    let sale_pay_method = if order_pay_method == "qris" { "qris" } else { "cash" };
+    let sale_id = Uuid::now_v7();
+    let sale_ref = format!("SALE-{}", &sale_id.to_string()[..8].to_uppercase());
+
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('pos_queue:' || $1::text))")
+        .bind(outlet_id)
+        .execute(&mut *tx)
+        .await?;
+    let daily_seq: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) + 1 FROM sales WHERE tenant_id = $1 AND outlet_id = $2 AND status = 'finalized' AND finalized_at::date = CURRENT_DATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(outlet_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let queue_number = format!("A-{:03}", daily_seq);
+
+    let extra_note = payload.as_ref().and_then(|p| p.notes.as_deref()).map(str::trim).filter(|s| !s.is_empty());
+    let combined_notes = match (customer_notes.as_deref(), extra_note) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (Some(a), None) => Some(a.to_string()),
+        (None, Some(b)) => Some(b.to_string()),
+        _ => pickup_code.as_ref().map(|p| format!("Pickup QR {p} ({order_number})")),
+    };
+
+    sqlx::query(
+        r#"
+        INSERT INTO sales (
+            id, tenant_id, outlet_id, reference_number, status, opened_at, finalized_at,
+            cashier_user_id, customer_id, customer_name_snapshot,
+            subtotal_minor, discount_minor, tax_minor, total_minor, queue_number, notes, created_at, updated_at
+        )
+        VALUES ($1, $2, $3, $4, 'finalized', NOW(), NOW(), $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
+        "#,
+    )
+    .bind(sale_id)
+    .bind(ctx.tenant_id)
+    .bind(outlet_id)
+    .bind(&sale_ref)
+    .bind(auth.user_id)
+    .bind(customer_id)
+    .bind(&cust_name)
+    .bind(subtotal_minor)
+    .bind(discount_minor)
+    .bind(tax_minor)
+    .bind(total_minor)
+    .bind(&queue_number)
+    .bind(&combined_notes)
+    .execute(&mut *tx)
+    .await?;
+
+    let item_rows = sqlx::query(
+        r#"
+        SELECT id, product_variant_id, product_name_snapshot, variant_name_snapshot,
+               quantity, unit_price_minor, subtotal_minor, notes
+        FROM order_items
+        WHERE tenant_id = $1 AND order_id = $2
+        ORDER BY product_variant_id ASC, id ASC
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(order_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let loc_id_opt: Option<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(
+            (SELECT default_pos_location_id FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1),
+            (SELECT id FROM inventory_locations WHERE tenant_id = $1 AND outlet_id = $2 AND is_active = true ORDER BY created_at ASC LIMIT 1),
+            (SELECT id FROM inventory_locations WHERE tenant_id = $1 AND is_active = true ORDER BY created_at ASC LIMIT 1)
+        )
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(outlet_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+
+    for item in &item_rows {
+        let si_id = Uuid::now_v7();
+        let var_id: Uuid = item.try_get("product_variant_id")?;
+        let qty_int: i32 = item.try_get("quantity")?;
+        let qty_dec = Decimal::from(qty_int);
+        let unit_price: i64 = item.try_get("unit_price_minor")?;
+        let line_sub: i64 = item.try_get("subtotal_minor")?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO sale_items (
+                id, tenant_id, sale_id, product_variant_id, product_name_snapshot,
+                variant_name_snapshot, quantity, unit_price_minor, subtotal_minor,
+                discount_minor, total_minor, notes, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $9, $10, NOW(), NOW())
+            "#,
+        )
+        .bind(si_id)
+        .bind(ctx.tenant_id)
+        .bind(sale_id)
+        .bind(var_id)
+        .bind(item.try_get::<String, _>("product_name_snapshot")?)
+        .bind(item.try_get::<String, _>("variant_name_snapshot")?)
+        .bind(qty_dec)
+        .bind(unit_price)
+        .bind(line_sub)
+        .bind(item.try_get::<Option<String>, _>("notes")?)
+        .execute(&mut *tx)
+        .await?;
+
+        if let Some(loc_id) = loc_id_opt {
+            if let Some(inv_item_id) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM inventory_items WHERE tenant_id = $1 AND product_variant_id = $2 LIMIT 1",
+            )
+            .bind(ctx.tenant_id)
+            .bind(var_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                let (mov_id, _, _) = apply_inventory_delta(
+                    &mut tx,
+                    ctx.tenant_id,
+                    inv_item_id,
+                    loc_id,
+                    -qty_dec,
+                    "adjustment_out",
+                    Some("sale"),
+                    Some(sale_id),
+                    Some("Pickup QR order deduction"),
+                    Some(&sale_ref),
+                    Some(auth.user_id),
+                )
+                .await?;
+
+                let unit_cost: i64 = sqlx::query_scalar(
+                    "SELECT average_cost_minor FROM inventory_cost_states WHERE tenant_id = $1 AND inventory_item_id = $2 AND location_id = $3 LIMIT 1",
+                )
+                .bind(ctx.tenant_id)
+                .bind(inv_item_id)
+                .bind(loc_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .unwrap_or(0);
+                let total_cost = (f64::from(qty_int) * unit_cost as f64).round() as i64;
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO sale_consumptions (
+                        id, tenant_id, sale_id, sale_item_id, inventory_item_id, location_id,
+                        consumed_quantity, unit_cost_minor, total_cost_minor, inventory_movement_id, created_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+                    "#,
+                )
+                .bind(Uuid::now_v7())
+                .bind(ctx.tenant_id)
+                .bind(sale_id)
+                .bind(si_id)
+                .bind(inv_item_id)
+                .bind(loc_id)
+                .bind(qty_dec)
+                .bind(unit_cost)
+                .bind(total_cost)
+                .bind(mov_id)
+                .execute(&mut *tx)
+                .await;
+            }
+        }
+    }
+
+    let pay_id = Uuid::now_v7();
+    let pay_ref = format!(
+        "PAY-{}-{}",
+        Utc::now().format("%Y%m%d"),
+        &pay_id.to_string()[..6].to_uppercase()
+    );
+    if total_minor > 0 {
+        sqlx::query(
+            r#"
+            INSERT INTO payments (
+                id, tenant_id, sale_id, reference_number, status, amount_minor, currency, method,
+                provider, initiated_at, succeeded_at, created_by, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, 'succeeded', $5, 'IDR', $6, 'manual', NOW(), NOW(), $7, NOW(), NOW())
+            "#,
+        )
+        .bind(pay_id)
+        .bind(ctx.tenant_id)
+        .bind(sale_id)
+        .bind(&pay_ref)
+        .bind(total_minor)
+        .bind(sale_pay_method)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
+        .await?;
+
+        if sale_pay_method == "cash" {
+            if let Some(open_shift_id) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM shifts WHERE tenant_id = $1 AND outlet_id = $2 AND status = 'open' LIMIT 1",
+            )
+            .bind(ctx.tenant_id)
+            .bind(outlet_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            {
+                let _ = sqlx::query(
+                    r#"
+                    INSERT INTO cash_movements (
+                        id, tenant_id, outlet_id, shift_id, type, direction, amount_minor,
+                        reference_type, reference_id, reason, performed_by_user_id, created_at
+                    )
+                    VALUES ($1, $2, $3, $4, 'sale', 'in', $5, 'payment', $6, $7, $8, NOW())
+                    ON CONFLICT DO NOTHING
+                    "#,
+                )
+                .bind(Uuid::now_v7())
+                .bind(ctx.tenant_id)
+                .bind(outlet_id)
+                .bind(open_shift_id)
+                .bind(total_minor)
+                .bind(pay_id.to_string())
+                .bind(format!("Pickup COD {order_number}"))
+                .bind(auth.user_id)
+                .execute(&mut *tx)
+                .await;
+            }
+        }
+
+        // Post balanced journal entry for financial reports
+        let _ = ensure_default_accounts(&mut tx, ctx.tenant_id).await;
+        let debit_code = if sale_pay_method == "cash" { "1000" } else { "1100" };
+        let debit_acc: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1",
+        )
+        .bind(ctx.tenant_id)
+        .bind(debit_code)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let rev_acc: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM accounts WHERE tenant_id = $1 AND code = '4000' LIMIT 1",
+        )
+        .bind(ctx.tenant_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let (Some(da), Some(ra)) = (debit_acc, rev_acc) {
+            let je_id = Uuid::now_v7();
+            let je_num = format!(
+                "JRN-{}-{}",
+                Utc::now().format("%Y%m%d"),
+                &je_id.to_string()[..6].to_uppercase()
+            );
+            sqlx::query(
+                r#"
+                INSERT INTO journal_entries (
+                    id, tenant_id, outlet_id, entry_number, entry_date, status, source_type, source_id, description, posted_at, posted_by, created_at, updated_at
+                )
+                VALUES ($1, $2, $3, $4, CURRENT_DATE, 'posted', 'sale', $5, $6, NOW(), $7, NOW(), NOW())
+                "#,
+            )
+            .bind(je_id)
+            .bind(ctx.tenant_id)
+            .bind(outlet_id)
+            .bind(&je_num)
+            .bind(sale_id)
+            .bind(format!("Pickup Order {order_number} ({})", order_pay_method.to_uppercase()))
+            .bind(auth.user_id)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO journal_lines (id, tenant_id, journal_entry_id, account_id, debit_minor, credit_minor, description, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 0, 'Cash/QRIS pickup settlement', NOW(), NOW())",
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(je_id)
+            .bind(da)
+            .bind(total_minor)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO journal_lines (id, tenant_id, journal_entry_id, account_id, debit_minor, credit_minor, description, created_at, updated_at) VALUES ($1, $2, $3, $4, 0, $5, 'Sales revenue', NOW(), NOW())",
+            )
+            .bind(Uuid::now_v7())
+            .bind(ctx.tenant_id)
+            .bind(je_id)
+            .bind(ra)
+            .bind(total_minor)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let rcp_id = Uuid::now_v7();
+    let rcp_num = format!(
+        "RCP-{}-{}",
+        Utc::now().format("%Y%m%d"),
+        &rcp_id.to_string()[..6].to_uppercase()
+    );
+    sqlx::query(
+        r#"
+        INSERT INTO receipts (id, tenant_id, outlet_id, sale_id, receipt_number, issued_at, reprint_count, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, NOW(), 0, NOW(), NOW())
+        ON CONFLICT (tenant_id, sale_id) DO NOTHING
+        "#,
+    )
+    .bind(rcp_id)
+    .bind(ctx.tenant_id)
+    .bind(outlet_id)
+    .bind(sale_id)
+    .bind(&rcp_num)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        UPDATE orders
+        SET status = 'completed',
+            payment_status = 'paid',
+            paid_at = COALESCE(paid_at, NOW()),
+            completed_at = NOW(),
+            sale_id = $3,
+            updated_at = NOW()
+        WHERE tenant_id = $1 AND id = $2
+        "#,
+    )
+    .bind(ctx.tenant_id)
+    .bind(order_id)
+    .bind(sale_id)
+    .execute(&mut *tx)
+    .await?;
+
+    write_audit_log(
+        &mut tx,
+        Some(ctx.tenant_id),
+        Some(auth.user_id),
+        "order.pickup_completed",
+        "Order",
+        Some(order_id),
+        None,
+        Some(json!({ "sale_id": sale_id, "receipt_number": rcp_num, "payment_method": order_pay_method })),
+        auth.request_id.as_deref(),
+        auth.client_ip.as_deref(),
+        auth.user_agent.as_deref(),
+    )
+    .await?;
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "pos",
+        "pos.post_checkout",
+        Some(ctx.tenant_id),
+        json!({ "sale_id": sale_id, "outlet_id": outlet_id, "order_id": order_id, "queue_number": queue_number }),
+    )
+    .await;
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "money",
+        "money.payment_settled",
+        Some(ctx.tenant_id),
+        json!({
+            "payment_id": pay_id,
+            "payment_reference": pay_ref,
+            "sale_id": sale_id,
+            "amount_minor": total_minor,
+            "method": sale_pay_method,
+            "provider": "manual",
+        }),
+    )
+    .await;
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "order_id": order_id,
+            "order_number": order_number,
+            "pickup_code": pickup_code,
+            "sale_id": sale_id,
+            "receipt_number": rcp_num,
+            "queue_number": queue_number,
+            "payment_method": order_pay_method,
+            "total_minor": total_minor,
+            "status": "completed",
+        }),
+        Some(if order_pay_method == "qris" {
+            "Pesanan QRIS berhasil diselesaikan dan dicatat ke laporan."
+        } else {
+            "Pembayaran COD selesai, stok terpotong, dan masuk ke laporan usaha."
+        }),
+    ))
 }
 
 pub async fn show_order(
@@ -1768,7 +2419,34 @@ pub async fn public_table_menu(
     .bind(tenant_id)
     .fetch_all(&mut *tx)
     .await?;
+
+    let merchant_settings: Option<Value> = sqlx::query_scalar(
+        "SELECT settings FROM tenants WHERE id = $1 LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
     tx.commit().await?;
+
+    let static_qris = merchant_settings
+        .as_ref()
+        .and_then(|s| s["merchant_qris_static"].as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    let merchant_qris_enabled = !static_qris.is_empty();
+    let merchant_qris_label = merchant_settings
+        .as_ref()
+        .and_then(|s| s["merchant_qris_label"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&tenant_name)
+        .to_string();
+    let payment_methods = if merchant_qris_enabled {
+        vec!["qris", "cod"]
+    } else {
+        vec!["cod"]
+    };
 
     let menu: Vec<Value> = rows
         .into_iter()
@@ -1790,6 +2468,9 @@ pub async fn public_table_menu(
             "business_name": tenant_name,
             "outlet_name": outlet_name,
             "table_name": table_name,
+            "merchant_qris_enabled": merchant_qris_enabled,
+            "merchant_qris_label": merchant_qris_label,
+            "payment_methods": payment_methods,
             "items": menu,
         }),
         None,
@@ -1804,8 +2485,9 @@ pub async fn public_table_submit_order(
     if payload.items.is_empty() {
         return Err(AppError::validation_field("items", "Order must contain at least one item."));
     }
+    let pay_method = validate_customer_payment_method(payload.payment_method.as_deref())?;
 
-    let (table_id, tenant_id, outlet_id, _code, _table_name, _outlet_name, _tenant_name) =
+    let (table_id, tenant_id, outlet_id, _code, _table_name, _outlet_name, tenant_name) =
         resolve_public_table_by_token(&state, &token).await?;
 
     let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
@@ -1813,6 +2495,7 @@ pub async fn public_table_submit_order(
 
     let order_id = Uuid::now_v7();
     let order_number = format!("ORD-{}", &order_id.to_string()[..8].to_uppercase());
+    let pickup_code = format!("PKP-{}", &order_id.to_string()[..8].to_uppercase());
     let tracking_token = generate_opaque_secret(24);
     let tracking_hash = sha256_hex(&tracking_token);
 
@@ -1857,6 +2540,37 @@ pub async fn public_table_submit_order(
         ));
     }
 
+    let merchant_settings: Option<Value> = sqlx::query_scalar(
+        "SELECT settings FROM tenants WHERE id = $1 LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+
+    let (pay_status, dynamic_qris_payload, payment_qr_png_base64): (&str, Option<String>, Option<String>) =
+        if pay_method == "qris" {
+            let static_qris = merchant_settings
+                .as_ref()
+                .and_then(|s| s["merchant_qris_static"].as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if static_qris.is_empty() {
+                return Err(AppError::bad_request(
+                    "Toko belum mengonfigurasi QRIS Statis. Silakan pilih COD / Bayar di Tempat.",
+                    "MERCHANT_QRIS_NOT_CONFIGURED",
+                ));
+            }
+            let amt = subtotal_minor.max(1);
+            let (dyn_qris, png_b64) = convert_qris_via_node_or_fallback(&state, static_qris, amt).await?;
+            ("pending_qris", Some(dyn_qris), png_b64)
+        } else {
+            ("unpaid", None, None)
+        };
+
+    let pickup_qr_png_base64 =
+        render_qr_png_via_service(&state, &format!("SWG-PICKUP:{pickup_code}")).await;
+
     sqlx::query(
         r#"
         INSERT INTO orders (
@@ -1864,9 +2578,11 @@ pub async fn public_table_submit_order(
             customer_name_snapshot, customer_contact_snapshot, status,
             subtotal_minor, discount_minor, tax_minor, total_minor,
             customer_notes, idempotency_key, public_tracking_token_hash,
-            source, created_at, updated_at
+            source, payment_method, payment_status, pickup_code,
+            pickup_qr_png_base64, dynamic_qris_payload, payment_qr_png_base64,
+            created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, 0, 0, $9, $10, $11, $12, 'qr_table', NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'submitted', $9, 0, 0, $9, $10, $11, $12, 'qr_table', $13, $14, $15, $16, $17, $18, NOW(), NOW())
         "#,
     )
     .bind(order_id)
@@ -1881,6 +2597,12 @@ pub async fn public_table_submit_order(
     .bind(payload.customer_notes.as_deref())
     .bind(payload.idempotency_key.as_deref())
     .bind(&tracking_hash)
+    .bind(pay_method)
+    .bind(pay_status)
+    .bind(&pickup_code)
+    .bind(&pickup_qr_png_base64)
+    .bind(&dynamic_qris_payload)
+    .bind(&payment_qr_png_base64)
     .execute(&mut *tx)
     .await?;
 
@@ -1909,6 +2631,23 @@ pub async fn public_table_submit_order(
         .execute(&mut *tx)
         .await?;
     }
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "notifications",
+        "notification.app",
+        Some(tenant_id),
+        json!({
+            "type": "customer_order_created",
+            "title": format!("Pesanan Masuk {order_number} ({})", pay_method.to_uppercase()),
+            "message": format!("Pelanggan memesan senilai Rp{subtotal_minor} di {tenant_name} via {}.", pay_method.to_uppercase()),
+            "severity": "info",
+            "order_id": order_id,
+            "pickup_code": pickup_code,
+        }),
+    )
+    .await;
+
     tx.commit().await?;
 
     Ok(ApiResponse::success(
@@ -1916,11 +2655,104 @@ pub async fn public_table_submit_order(
             "order_id": order_id,
             "order_number": order_number,
             "tracking_token": tracking_token,
-            "status": "pending",
+            "status": "submitted",
             "total_minor": subtotal_minor,
+            "payment_method": pay_method,
+            "payment_status": pay_status,
+            "dynamic_qris_payload": dynamic_qris_payload,
+            "payment_qr_png_base64": payment_qr_png_base64,
+            "pickup_code": if pay_method == "cod" { Some(&pickup_code) } else { None },
+            "pickup_qr_png_base64": if pay_method == "cod" { pickup_qr_png_base64 } else { None },
         }),
         Some("Order submitted."),
         StatusCode::CREATED,
+    ))
+}
+
+pub async fn public_table_confirm_qris(
+    State(state): State<AppState>,
+    Path((token, tracking_token)): Path<(String, String)>,
+) -> Result<Response, AppError> {
+    let (table_id, tenant_id, _outlet_id, _code, _table_name, _outlet_name, _tenant_name) =
+        resolve_public_table_by_token(&state, &token).await?;
+
+    let tracking_hash = sha256_hex(&tracking_token);
+    let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
+    let r = sqlx::query(
+        r#"
+        SELECT id, order_number, payment_method, payment_status, pickup_code, pickup_qr_png_base64, total_minor
+        FROM orders
+        WHERE tenant_id = $1 AND table_id = $2 AND public_tracking_token_hash = $3
+        FOR UPDATE
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(table_id)
+    .bind(&tracking_hash)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Pesanan tidak ditemukan.", "ORDER_NOT_FOUND"))?;
+
+    let order_id: Uuid = r.try_get("id")?;
+    let pay_method: String = r.try_get("payment_method")?;
+    if pay_method != "qris" {
+        return Err(AppError::bad_request(
+            "Konfirmasi QRIS hanya berlaku untuk pesanan QRIS.",
+            "NOT_QRIS_ORDER",
+        ));
+    }
+    let order_number: String = r.try_get("order_number")?;
+    let pickup_code: Option<String> = r.try_get("pickup_code")?;
+    let mut pickup_qr_png: Option<String> = r.try_get("pickup_qr_png_base64")?;
+    if pickup_qr_png.is_none() {
+        if let Some(ref pk) = pickup_code {
+            pickup_qr_png = render_qr_png_via_service(&state, &format!("SWG-PICKUP:{pk}")).await;
+        }
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE orders
+        SET payment_status = 'paid',
+            paid_at = COALESCE(paid_at, NOW()),
+            pickup_qr_png_base64 = COALESCE($3, pickup_qr_png_base64),
+            updated_at = NOW()
+        WHERE tenant_id = $1 AND id = $2
+        "#,
+    )
+    .bind(tenant_id)
+    .bind(order_id)
+    .bind(&pickup_qr_png)
+    .execute(&mut *tx)
+    .await?;
+
+    let _ = enqueue_job_tx(
+        &mut tx,
+        "notifications",
+        "notification.app",
+        Some(tenant_id),
+        json!({
+            "type": "order_qris_paid",
+            "title": format!("Pembayaran QRIS Pesanan {order_number}"),
+            "message": format!("Pelanggan mengonfirmasi bayar QRIS untuk {order_number}. Kode pengambilan: {}", pickup_code.as_deref().unwrap_or("-")),
+            "severity": "info",
+            "order_id": order_id,
+        }),
+    )
+    .await;
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(
+        json!({
+            "order_id": order_id,
+            "order_number": order_number,
+            "payment_method": "qris",
+            "payment_status": "paid",
+            "pickup_code": pickup_code,
+            "pickup_qr_png_base64": pickup_qr_png,
+        }),
+        Some("Pembayaran QRIS dikonfirmasi! Tunjukkan QR Pengambilan ke merchant."),
     ))
 }
 
@@ -1935,7 +2767,7 @@ pub async fn public_table_order_status(
     let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
     let r = sqlx::query(
         r#"
-        SELECT id, order_number, status, total_minor, created_at, updated_at
+        SELECT id, order_number, status, payment_method, payment_status, pickup_code, total_minor, created_at, updated_at
         FROM orders
         WHERE tenant_id = $1 AND table_id = $2 AND public_tracking_token_hash = $3
         LIMIT 1
@@ -1956,6 +2788,9 @@ pub async fn public_table_order_status(
             "order_id": r.try_get::<Uuid, _>("id")?,
             "order_number": r.try_get::<String, _>("order_number")?,
             "status": r.try_get::<String, _>("status")?,
+            "payment_method": r.try_get::<String, _>("payment_method").unwrap_or_else(|_| "cod".to_string()),
+            "payment_status": r.try_get::<String, _>("payment_status").unwrap_or_else(|_| "unpaid".to_string()),
+            "pickup_code": r.try_get::<Option<String>, _>("pickup_code").ok().flatten(),
             "total_minor": r.try_get::<i64, _>("total_minor")?,
             "created_at": created.to_rfc3339(),
             "updated_at": updated.to_rfc3339(),
@@ -1980,14 +2815,14 @@ pub async fn public_order_html_page(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pesan Meja {safe_table} - {safe_biz}</title>
+  <title>Pesan {safe_table} - {safe_biz}</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
 </head>
 <body class="bg-light">
   <div class="container py-4" style="max-width: 720px;">
     <div class="card shadow-sm border-0 mb-3">
       <div class="card-body">
-        <span class="badge text-bg-primary mb-2">Pesan Mandiri QR</span>
+        <span class="badge text-bg-primary mb-2">Pesan &amp; Ambil di Toko</span>
         <h1 class="h4 fw-bold mb-1">{safe_biz}</h1>
         <p class="text-muted mb-0">{safe_outlet} &bull; <strong>{safe_table}</strong></p>
       </div>
@@ -1999,6 +2834,19 @@ pub async fn public_order_html_page(
           <label class="form-label fw-semibold">Nama Pemesan</label>
           <input id="cust-name" class="form-control" placeholder="Contoh: Ibu Sari" />
         </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Metode Pembayaran (Hanya QRIS / COD)</label>
+          <div class="d-flex gap-2" id="pay-methods">
+            <div class="form-check border rounded p-2 px-3 flex-fill" id="opt-qris-wrap">
+              <input class="form-check-input" type="radio" name="pay_method" id="pay-qris" value="qris" />
+              <label class="form-check-label fw-semibold" for="pay-qris">QRIS Toko</label>
+            </div>
+            <div class="form-check border rounded p-2 px-3 flex-fill">
+              <input class="form-check-input" type="radio" name="pay_method" id="pay-cod" value="cod" checked />
+              <label class="form-check-label fw-semibold" for="pay-cod">COD / Bayar di Tempat</label>
+            </div>
+          </div>
+        </div>
         <button id="submit-btn" class="btn btn-primary w-100 fw-semibold">Kirim Pesanan</button>
         <div id="order-status" class="mt-3"></div>
       </div>
@@ -2007,25 +2855,67 @@ pub async fn public_order_html_page(
   <script>
     const token = "{safe_token}";
     const cart = new Map();
+    const prices = new Map();
+    function selectedPayMethod() {{
+      return document.querySelector('input[name="pay_method"]:checked')?.value || "cod";
+    }}
+    function updateSubmitText() {{
+      let qty = 0, total = 0;
+      for (const [vid, q] of cart.entries()) {{
+        qty += q;
+        total += (prices.get(vid) || 0) * q;
+      }}
+      document.getElementById("submit-btn").textContent = qty
+        ? `Pesan Sekarang (${{qty}} item - Rp ${{total.toLocaleString("id-ID")}})`
+        : "Kirim Pesanan";
+    }}
+    function renderPickupQr(data) {{
+      const box = document.getElementById("order-status");
+      box.className = "card border-success bg-success-subtle mt-3";
+      const imgHtml = data.pickup_qr_png_base64
+        ? `<img src="data:image/png;base64,${{data.pickup_qr_png_base64}}" class="img-fluid rounded border bg-white p-2 my-2" style="max-width:220px;" />`
+        : "";
+      const note = data.payment_method === "qris"
+        ? "Pembayaran QRIS selesai! Tunjukkan QR Pengambilan ini ke kasir/merchant."
+        : "Pesanan COD dibuat! Tunjukkan QR Pengambilan ini dan bayar tunai saat ambil.";
+      box.innerHTML = `<div class="card-body text-center">
+        <div class="badge text-bg-success mb-2">QR PENGAMBILAN PESANAN</div>
+        <h5 class="fw-bold mb-1">${{data.order_number || ""}}</h5>
+        <div class="font-monospace fw-bold text-primary fs-5">${{data.pickup_code || ""}}</div>
+        ${{imgHtml}}
+        <p class="small mb-0 text-dark">${{note}}</p>
+      </div>`;
+    }}
     async function loadMenu() {{
       const res = await fetch(`/api/v1/public/tables/${{encodeURIComponent(token)}}/menu`);
       const json = await res.json();
+      const qrisEnabled = Boolean(json?.data?.merchant_qris_enabled);
+      const qrisWrap = document.getElementById("opt-qris-wrap");
+      const qrisRadio = document.getElementById("pay-qris");
+      if (!qrisEnabled) {{
+        qrisRadio.disabled = true;
+        qrisWrap.classList.add("opacity-50");
+        qrisWrap.querySelector("label").textContent = "QRIS Toko (Belum diset merchant)";
+      }} else {{
+        qrisRadio.checked = true;
+      }}
       const root = document.getElementById("menu-root");
       const items = json?.data?.items || [];
       if (!items.length) {{ root.textContent = "Menu belum tersedia."; return; }}
       root.innerHTML = "";
       for (const item of items) {{
+        prices.set(item.variant_id, item.price_minor || 0);
         const card = document.createElement("div");
         card.className = "card border-0 shadow-sm";
         card.innerHTML = `<div class="card-body d-flex justify-content-between align-items-center">
           <div><div class="fw-semibold"></div><small class="text-muted"></small></div>
-          <div class="d-flex align-items-center gap-2"><span class="fw-bold">Rp ${{(item.price_minor/100).toLocaleString("id-ID")}}</span>
+          <div class="d-flex align-items-center gap-2"><span class="fw-bold">Rp ${{(item.price_minor || 0).toLocaleString("id-ID")}}</span>
           <button class="btn btn-sm btn-outline-primary">+</button></div></div>`;
         card.querySelector(".fw-semibold").textContent = item.product_name + " - " + item.variant_name;
         card.querySelector("small").textContent = item.category_name || "Menu";
         card.querySelector("button").onclick = () => {{
           cart.set(item.variant_id, (cart.get(item.variant_id) || 0) + 1);
-          document.getElementById("submit-btn").textContent = `Kirim Pesanan (${{Array.from(cart.values()).reduce((a,b)=>a+b,0)}} item)`;
+          updateSubmitText();
         }};
         root.appendChild(card);
       }}
@@ -2033,16 +2923,44 @@ pub async fn public_order_html_page(
     document.getElementById("submit-btn").onclick = async () => {{
       if (!cart.size) return alert("Pilih minimal 1 menu.");
       const items = Array.from(cart.entries()).map(([product_variant_id, quantity]) => ({{ product_variant_id, quantity }}));
+      const payment_method = selectedPayMethod();
       const res = await fetch(`/api/v1/public/tables/${{encodeURIComponent(token)}}/orders`, {{
         method: "POST",
         headers: {{ "Content-Type": "application/json" }},
-        body: JSON.stringify({{ customer_name: document.getElementById("cust-name").value || "Tamu Meja", items }})
+        body: JSON.stringify({{ customer_name: document.getElementById("cust-name").value || "Tamu Meja", payment_method, items }})
       }});
       const json = await res.json();
       const box = document.getElementById("order-status");
-      box.className = res.ok ? "alert alert-success mt-3" : "alert alert-danger mt-3";
-      box.textContent = res.ok ? `Pesanan #${{json.data.order_number}} berhasil dikirim!` : (json.message || "Gagal mengirim pesanan.");
-      if (res.ok) cart.clear();
+      if (!res.ok) {{
+        box.className = "alert alert-danger mt-3";
+        box.textContent = json.message || "Gagal mengirim pesanan.";
+        return;
+      }}
+      cart.clear();
+      updateSubmitText();
+      const d = json.data;
+      if (d.payment_method === "cod") {{
+        renderPickupQr(d);
+      }} else {{
+        box.className = "card border-primary mt-3";
+        const qrisImg = d.payment_qr_png_base64
+          ? `<img src="data:image/png;base64,${{d.payment_qr_png_base64}}" class="img-fluid rounded border bg-white p-2 my-2" style="max-width:220px;" />`
+          : "";
+        box.innerHTML = `<div class="card-body text-center">
+          <div class="badge text-bg-primary mb-2">SCAN QRIS TOKO (${{d.order_number}})</div>
+          <div class="h4 fw-bold text-primary">Rp ${{(d.total_minor || 0).toLocaleString("id-ID")}}</div>
+          ${{qrisImg}}
+          <p class="small text-muted">Bayar sesuai nominal via QRIS / Mobile Banking / E-Wallet, lalu klik tombol di bawah untuk memperoleh QR Pengambilan.</p>
+          <button id="confirm-qris-btn" class="btn btn-success w-100 fw-semibold">Saya Sudah Bayar QRIS</button>
+        </div>`;
+        document.getElementById("confirm-qris-btn").onclick = async () => {{
+          const cRes = await fetch(`/api/v1/public/tables/${{encodeURIComponent(token)}}/orders/${{encodeURIComponent(d.tracking_token)}}/confirm-qris`, {{
+            method: "POST"
+          }});
+          const cJson = await cRes.json();
+          if (cRes.ok) renderPickupQr(cJson.data);
+        }};
+      }}
     }};
     loadMenu();
   </script>
@@ -2075,5 +2993,20 @@ mod tests {
         assert!(time_ranges_overlap(t1, t2, t3, t4));
         assert!(!time_ranges_overlap(t1, t2, t2, t4));
         assert!(!time_ranges_overlap(t1, t2, t4, t5));
+    }
+
+    #[test]
+    fn normalize_pickup_code_strips_prefix_and_uppercases() {
+        assert_eq!(normalize_pickup_code(" swg-pickup:pkp-12ab34cd "), "PKP-12AB34CD");
+        assert_eq!(normalize_pickup_code("pkp-99ff"), "PKP-99FF");
+    }
+
+    #[test]
+    fn validate_customer_payment_method_only_allows_qris_or_cod() {
+        assert_eq!(validate_customer_payment_method(None).unwrap(), "cod");
+        assert_eq!(validate_customer_payment_method(Some("cod")).unwrap(), "cod");
+        assert_eq!(validate_customer_payment_method(Some("QRIS")).unwrap(), "qris");
+        assert!(validate_customer_payment_method(Some("midtrans")).is_err());
+        assert!(validate_customer_payment_method(Some("bank_transfer")).is_err());
     }
 }

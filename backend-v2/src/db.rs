@@ -177,6 +177,15 @@ pub async fn ensure_v2_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         )
         "#,
         "CREATE INDEX IF NOT EXISTS idx_email_outbox_status_created ON email_outbox(status, created_at DESC)",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20) NOT NULL DEFAULT 'cod'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(30) NOT NULL DEFAULT 'unpaid'",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_code VARCHAR(40) NULL",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup_qr_png_base64 TEXT NULL",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS dynamic_qris_payload TEXT NULL",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_qr_png_base64 TEXT NULL",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ NULL",
+        "ALTER TABLE orders ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ NULL",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_pickup_code_unique ON orders(pickup_code) WHERE pickup_code IS NOT NULL",
         "DROP POLICY IF EXISTS outlets_tenant_isolation_policy ON outlets",
         r#"
         CREATE POLICY outlets_tenant_isolation_policy ON outlets

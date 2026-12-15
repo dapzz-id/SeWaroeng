@@ -68,7 +68,11 @@ class OrderModel {
   final String? tableName;
   final String? saleId;
   final String orderNumber;
-  final String status; // 'submitted', 'accepted', 'preparing', 'ready', 'served', 'converted', 'cancelled'
+  final String status; // 'submitted', 'accepted', 'preparing', 'ready', 'served', 'converted', 'completed', 'cancelled'
+  final String paymentMethod; // 'qris' | 'cod'
+  final String paymentStatus; // 'unpaid' | 'pending_qris' | 'paid'
+  final String? pickupCode;
+  final String? customerName;
   final int totalMinor;
   final String? customerNotes;
   final String? source;
@@ -84,12 +88,19 @@ class OrderModel {
     this.saleId,
     required this.orderNumber,
     required this.status,
+    this.paymentMethod = 'cod',
+    this.paymentStatus = 'unpaid',
+    this.pickupCode,
+    this.customerName,
     required this.totalMinor,
     this.customerNotes,
     this.source,
     this.items = const [],
     this.createdAt,
   });
+
+  bool get isQrisOrder => paymentMethod.toLowerCase() == 'qris';
+  bool get isPaymentSettled => paymentStatus.toLowerCase() == 'paid';
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
     return OrderModel(
@@ -99,11 +110,15 @@ class OrderModel {
       tableId: json['table_id'] as String?,
       tableName: json['table'] is Map<String, dynamic>
           ? (json['table']['name'] as String?)
-          : null,
+          : (json['table_name'] as String?),
       saleId: json['sale_id'] as String?,
       orderNumber: json['order_number'] as String? ?? '',
       status: json['status'] as String? ?? 'submitted',
-      totalMinor: json['total_minor'] as int? ?? 0,
+      paymentMethod: (json['payment_method'] as String?) ?? 'cod',
+      paymentStatus: (json['payment_status'] as String?) ?? 'unpaid',
+      pickupCode: json['pickup_code'] as String?,
+      customerName: json['customer_name'] as String?,
+      totalMinor: (json['total_minor'] as num?)?.toInt() ?? 0,
       customerNotes: json['customer_notes'] as String?,
       source: json['source'] as String?,
       items: (json['items'] as List<dynamic>?)
@@ -122,9 +137,51 @@ class OrderModel {
         'sale_id': saleId,
         'order_number': orderNumber,
         'status': status,
+        'payment_method': paymentMethod,
+        'payment_status': paymentStatus,
+        'pickup_code': pickupCode,
+        'customer_name': customerName,
         'total_minor': totalMinor,
         'customer_notes': customerNotes,
         'source': source,
         'items': items.map((i) => i.toJson()).toList(),
       };
+}
+
+class PickupCompletionResult {
+  final String orderId;
+  final String orderNumber;
+  final String? pickupCode;
+  final String saleId;
+  final String? receiptNumber;
+  final String? queueNumber;
+  final String paymentMethod;
+  final int totalMinor;
+  final String status;
+
+  const PickupCompletionResult({
+    required this.orderId,
+    required this.orderNumber,
+    this.pickupCode,
+    required this.saleId,
+    this.receiptNumber,
+    this.queueNumber,
+    required this.paymentMethod,
+    required this.totalMinor,
+    required this.status,
+  });
+
+  factory PickupCompletionResult.fromJson(Map<String, dynamic> json) {
+    return PickupCompletionResult(
+      orderId: (json['order_id'] as String?) ?? '',
+      orderNumber: (json['order_number'] as String?) ?? '',
+      pickupCode: json['pickup_code'] as String?,
+      saleId: (json['sale_id'] as String?) ?? '',
+      receiptNumber: json['receipt_number'] as String?,
+      queueNumber: json['queue_number'] as String?,
+      paymentMethod: (json['payment_method'] as String?) ?? 'cod',
+      totalMinor: (json['total_minor'] as num?)?.toInt() ?? 0,
+      status: (json['status'] as String?) ?? 'completed',
+    );
+  }
 }

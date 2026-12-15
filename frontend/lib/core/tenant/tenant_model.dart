@@ -184,6 +184,14 @@ class TenantModel {
     return defaultModulesForBusinessType(businessType)[featureKey] ?? true;
   }
 
+  String get merchantQrisStatic =>
+      (settings['merchant_qris_static'] as String?)?.trim() ?? '';
+
+  String get merchantQrisLabel =>
+      (settings['merchant_qris_label'] as String?)?.trim() ?? '';
+
+  bool get hasMerchantQris => merchantQrisStatic.isNotEmpty;
+
   /// Evaluates permission using server-authoritative permission list when present,
   /// with a canonical role fallback matching backend DatabaseSeeder.
   bool hasPermission(String permission) {

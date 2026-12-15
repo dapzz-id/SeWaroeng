@@ -75,6 +75,27 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/qr/render') {
+      const body = await readJsonBody(req);
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!text) {
+        return sendJson(res, 422, { error: 'text is required' });
+      }
+      const qrDataUrl = await QRCode.toDataURL(text, {
+        width: 320,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+      });
+      const qrPngBase64 = qrDataUrl.replace(/^data:image\/png;base64,/, '');
+      return sendJson(res, 200, {
+        ok: true,
+        data: {
+          text,
+          qr_png_base64: qrPngBase64,
+        },
+      });
+    }
+
     return sendJson(res, 404, { error: 'Not found' });
   } catch (err) {
     return sendJson(res, 400, { error: err.message || 'Bad request' });

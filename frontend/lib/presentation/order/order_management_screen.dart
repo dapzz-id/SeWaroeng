@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../core/order/order_models.dart';
 import '../../core/order/order_service.dart';
+import '../../core/receipt/receipt_service.dart';
 import '../../core/tenant/tenant_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/app_workspace_shell.dart';
+import '../pos/receipt_screen.dart';
 
 /// Kitchen Display System (KDS) & Table Order Management board synced
 /// with backend `submitted -> accepted -> preparing -> ready -> served -> converted` lifecycle.
@@ -32,6 +35,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     ('ready', 'Siap Disajikan'),
     ('served', 'Sudah Diantar'),
     ('converted', 'Masuk Kasir'),
+    ('completed', 'Selesai Diambil'),
     ('cancelled', 'Dibatalkan'),
   ];
 
@@ -76,6 +80,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       'ready' => ('Siap Disajikan', AppColors.emerald),
       'served' => ('Sudah Diantar', AppColors.teal),
       'converted' => ('Masuk Kasir', AppColors.violet),
+      'completed' => ('Selesai Diambil', AppColors.emeraldDark),
       'cancelled' => ('Dibatalkan', AppColors.rose),
       _ => (status, AppColors.textMuted),
     };
@@ -160,6 +165,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
+        automaticallyImplyLeading: AppWorkspaceShellScope.maybeOf(context) == null,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -171,6 +177,19 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           ],
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () => _showPickupScannerDialog(),
+              icon: const Icon(Icons.qr_code_scanner, size: 17),
+              label: const Text('Scan QR Ambil'),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Muat Ulang',
@@ -337,7 +356,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${order.tableName != null ? 'Meja ${order.tableName}' : 'Takeaway / Non-Meja'} • ${(order.source ?? 'qr').toUpperCase()}',
+                        '${order.tableName != null ? 'Meja ${order.tableName}' : 'Takeaway / Non-Meja'}'
+                        ' • ${order.isQrisOrder ? 'QRIS' : 'COD'}'
+                        '${order.pickupCode != null ? ' • ${order.pickupCode}' : ''}',
                         style: const TextStyle(
                           fontSize: 12,
                           color: AppColors.textSecondary,
@@ -530,7 +551,400 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
             icon: const Icon(Icons.point_of_sale, size: 17),
             label: const Text('Proses ke Kasir'),
           ),
+        if (order.pickupCode != null &&
+            order.status != 'completed' &&
+            order.status != 'cancelled')
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () => _showPickupScannerDialog(initialCode: order.pickupCode),
+            icon: const Icon(Icons.qr_code_scanner, size: 16),
+            label: const Text('Proses Ambil'),
+          ),
+        if (order.saleId != null && order.saleId!.isNotEmpty)
+          OutlinedButton.icon(
+            onPressed: () => _openReceiptScreen(order.saleId!),
+            icon: const Icon(Icons.receipt_long, size: 16),
+            label: const Text('Cetak Struk'),
+          ),
       ],
+    );
+  }
+
+  void _openReceiptScreen(String saleId) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReceiptScreen(
+          saleId: saleId,
+          receiptService: ReceiptService(apiClient: widget.orderService.apiClient),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showPickupScannerDialog({String? initialCode}) async {
+    final codeCtrl = TextEditingController(text: initialCode ?? '');
+    final cashCtrl = TextEditingController();
+    OrderModel? scannedOrder;
+    PickupCompletionResult? completedResult;
+    String? dialogError;
+    bool searching = false;
+    bool submitting = false;
+
+    Future<void> performLookup(StateSetter setModalState) async {
+      final raw = codeCtrl.text.trim();
+      if (raw.isEmpty) {
+        setModalState(() => dialogError = 'Masukkan atau scan kode QR pengambilan.');
+        return;
+      }
+      setModalState(() {
+        searching = true;
+        dialogError = null;
+        completedResult = null;
+      });
+      final found = await widget.orderService.lookupPickupOrder(raw);
+      if (!mounted) return;
+      setModalState(() {
+        searching = false;
+        scannedOrder = found;
+        if (found == null) {
+          dialogError =
+              widget.orderService.errorMessage ?? 'Pesanan tidak ditemukan.';
+        } else {
+          cashCtrl.text = found.totalMinor.toString();
+        }
+      });
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          if (initialCode != null &&
+              initialCode.isNotEmpty &&
+              scannedOrder == null &&
+              !searching &&
+              dialogError == null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              performLookup(setModalState);
+            });
+          }
+
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.qr_code_scanner, color: AppColors.primary),
+                SizedBox(width: 8),
+                Expanded(child: Text('Scan QR Pengambilan Pelanggan')),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: SizedBox(
+                width: 440,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: codeCtrl,
+                            autofocus: true,
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => performLookup(setModalState),
+                            decoration: const InputDecoration(
+                              labelText: 'Kode QR Pengambilan',
+                              hintText: 'Scan barcode / ketik PKP-...',
+                              prefixIcon: Icon(Icons.qr_code),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed:
+                              searching ? null : () => performLookup(setModalState),
+                          child: Text(searching ? '...' : 'Cari'),
+                        ),
+                      ],
+                    ),
+                    if (dialogError != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: AppColors.rose.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          dialogError!,
+                          style: const TextStyle(color: AppColors.rose, fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                    if (completedResult != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.emerald.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppColors.emerald.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Pesanan Selesai & Masuk Laporan',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.emeraldDark,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text('Order: ${completedResult!.orderNumber}'),
+                            if (completedResult!.receiptNumber != null)
+                              Text('No. Struk: ${completedResult!.receiptNumber}'),
+                            if (completedResult!.queueNumber != null)
+                              Text('Antrean: ${completedResult!.queueNumber}'),
+                            Text(
+                              'Total: ${AppFormatters.rupiah(completedResult!.totalMinor)} '
+                              '(${completedResult!.paymentMethod.toUpperCase()})',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else if (scannedOrder != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.canvas,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${scannedOrder!.orderNumber} • ${scannedOrder!.customerName ?? 'Pelanggan'}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                                AppStatusBadge(
+                                  label: scannedOrder!.isQrisOrder
+                                      ? (scannedOrder!.isPaymentSettled
+                                          ? 'QRIS • SUDAH DIBAYAR'
+                                          : 'QRIS • BELUM KONFIRMASI')
+                                      : 'COD • BAYAR DI TEMPAT',
+                                  color: scannedOrder!.isQrisOrder
+                                      ? (scannedOrder!.isPaymentSettled
+                                          ? AppColors.emerald
+                                          : AppColors.amber)
+                                      : AppColors.skyDark,
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 14),
+                            ...scannedOrder!.items.map((item) {
+                              final qty = item.quantity % 1 == 0
+                                  ? item.quantity.toInt().toString()
+                                  : item.quantity.toString();
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${qty}x ${item.productName}${item.variantName != null ? ' (${item.variantName})' : ''}',
+                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                    Text(AppFormatters.rupiah(item.subtotalMinor)),
+                                  ],
+                                ),
+                              );
+                            }),
+                            const Divider(height: 14),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Total Tagihan',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                                Text(
+                                  AppFormatters.rupiah(scannedOrder!.totalMinor),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 16,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (!scannedOrder!.isQrisOrder &&
+                                scannedOrder!.status != 'completed') ...[
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: cashCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Uang Tunai COD Diterima (Rp)',
+                                  prefixText: 'Rp ',
+                                ),
+                              ),
+                            ],
+                            if (scannedOrder!.isQrisOrder &&
+                                scannedOrder!.status != 'completed') ...[
+                              const SizedBox(height: 10),
+                              const Text(
+                                'Pesanan menggunakan QRIS Toko. Tidak perlu tombol pembayaran tambahan — langsung konfirmasi pengakhiran setelah barang diserahkan.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
+              ),
+              if (completedResult != null)
+                ElevatedButton.icon(
+                  onPressed: () {
+                    final sid = completedResult!.saleId;
+                    Navigator.pop(ctx);
+                    _openReceiptScreen(sid);
+                  },
+                  icon: const Icon(Icons.print, size: 18),
+                  label: const Text('Cetak Struk'),
+                )
+              else if (scannedOrder != null &&
+                  scannedOrder!.status == 'completed' &&
+                  scannedOrder!.saleId != null)
+                ElevatedButton.icon(
+                  onPressed: () {
+                    final sid = scannedOrder!.saleId!;
+                    Navigator.pop(ctx);
+                    _openReceiptScreen(sid);
+                  },
+                  icon: const Icon(Icons.print, size: 18),
+                  label: const Text('Cetak Struk'),
+                )
+              else if (scannedOrder != null &&
+                  scannedOrder!.status != 'completed' &&
+                  scannedOrder!.status != 'cancelled')
+                if (scannedOrder!.isQrisOrder)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.emerald,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: (submitting || !scannedOrder!.isPaymentSettled)
+                        ? null
+                        : () async {
+                            final confirmed = await showDialog<bool>(
+                              context: ctx,
+                              builder: (confirmCtx) => AlertDialog(
+                                title: const Text('Konfirmasi Pengakhiran Pesanan'),
+                                content: Text(
+                                  'Pesanan ${scannedOrder!.orderNumber} sudah dibayar via QRIS. Akhiri pesanan & catat ke laporan usaha?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(confirmCtx, false),
+                                    child: const Text('Batal'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.pop(confirmCtx, true),
+                                    child: const Text('Ya, Akhiri Pesanan'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true) return;
+                            setModalState(() {
+                              submitting = true;
+                              dialogError = null;
+                            });
+                            final res = await widget.orderService.completePickupOrder(
+                              scannedOrder!.id,
+                              outletId: _selectedOutletId,
+                            );
+                            if (!mounted) return;
+                            setModalState(() {
+                              submitting = false;
+                              completedResult = res;
+                              if (res == null) {
+                                dialogError = widget.orderService.errorMessage ??
+                                    'Gagal mengakhiri pesanan.';
+                              }
+                            });
+                          },
+                    icon: const Icon(Icons.check_circle_outline, size: 18),
+                    label: const Text('Konfirmasi Pengakhiran'),
+                  )
+                else
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: submitting
+                        ? null
+                        : () async {
+                            final cashIn = int.tryParse(
+                              cashCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                            );
+                            setModalState(() {
+                              submitting = true;
+                              dialogError = null;
+                            });
+                            final res = await widget.orderService.completePickupOrder(
+                              scannedOrder!.id,
+                              cashReceivedMinor: cashIn,
+                              outletId: _selectedOutletId,
+                            );
+                            if (!mounted) return;
+                            setModalState(() {
+                              submitting = false;
+                              completedResult = res;
+                              if (res == null) {
+                                dialogError = widget.orderService.errorMessage ??
+                                    'Gagal menyelesaikan pembayaran COD.';
+                              }
+                            });
+                          },
+                    icon: const Icon(Icons.payments_outlined, size: 18),
+                    label: const Text('Selesaikan Pembayaran (COD)'),
+                  ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

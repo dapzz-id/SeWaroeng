@@ -1,6 +1,7 @@
 use crate::{
     db::{begin_tenant_tx, ensure_default_accounts, resolve_membership_permissions, write_audit_log},
     error::AppError,
+    handlers::platform::convert_qris_static_to_dynamic_fallback,
     middleware_auth::{AuthUserContext, TenantContext},
     response::ApiResponse,
     security::normalize_phone,
@@ -629,6 +630,21 @@ pub async fn update_tenant(
                         }
                     }
                     merged_settings.insert("enabled_modules".to_string(), Value::Object(existing_mods));
+                }
+            } else if k == "merchant_qris_static" {
+                if let Some(raw_qris) = v.as_str() {
+                    let trimmed = raw_qris.trim();
+                    if !trimmed.is_empty() {
+                        convert_qris_static_to_dynamic_fallback(trimmed, 1000).map_err(|_| {
+                            AppError::validation_field(
+                                "merchant_qris_static",
+                                "Format QRIS statis toko tidak valid (wajib standar EMVCo).",
+                            )
+                        })?;
+                    }
+                    merged_settings.insert(k, Value::String(trimmed.to_string()));
+                } else {
+                    merged_settings.insert(k, v);
                 }
             } else {
                 merged_settings.insert(k, v);

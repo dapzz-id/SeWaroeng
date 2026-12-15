@@ -113,6 +113,10 @@ pub fn build_router(state: AppState) -> Router {
             "/public/tables/{token}/orders/{tracking_token}",
             get(handlers::tables_orders::public_table_order_status),
         )
+        .route(
+            "/public/tables/{token}/orders/{tracking_token}/confirm-qris",
+            post(handlers::tables_orders::public_table_confirm_qris),
+        )
         // Business / Tenants & Outlets & Shifts
         .route(
             "/tenants",
@@ -743,10 +747,18 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/orders", get(handlers::tables_orders::list_orders))
         .route(
+            "/orders/pickup/{code}",
+            get(handlers::tables_orders::lookup_pickup_order),
+        )
+        .route(
             "/orders/convert-to-sale",
             post(handlers::tables_orders::convert_order_to_sale),
         )
         .route("/orders/{order_id}", get(handlers::tables_orders::show_order))
+        .route(
+            "/orders/{order_id}/complete-pickup",
+            post(handlers::tables_orders::complete_pickup_order),
+        )
         .route(
             "/orders/{order_id}/status",
             patch(handlers::tables_orders::update_order_status),

@@ -1298,7 +1298,7 @@ fn crc16_ccitt_emvco(payload: &str) -> String {
     format!("{crc:04X}")
 }
 
-fn convert_qris_static_to_dynamic_fallback(static_qris: &str, amount_minor: i64) -> Result<String, AppError> {
+pub(crate) fn convert_qris_static_to_dynamic_fallback(static_qris: &str, amount_minor: i64) -> Result<String, AppError> {
     let q = static_qris.trim();
     if q.len() < 24 || !q.starts_with("0002") {
         return Err(AppError::validation_field(
@@ -1359,7 +1359,7 @@ fn convert_qris_static_to_dynamic_fallback(static_qris: &str, amount_minor: i64)
     Ok(format!("{rebuilt}{crc}"))
 }
 
-async fn convert_qris_via_node_or_fallback(
+pub(crate) async fn convert_qris_via_node_or_fallback(
     state: &AppState,
     static_qris: &str,
     amount_minor: i64,
@@ -1393,7 +1393,27 @@ async fn convert_qris_via_node_or_fallback(
     }
 
     let dyn_qris = convert_qris_static_to_dynamic_fallback(static_qris, amount_minor)?;
-    Ok((dyn_qris, None))
+    let png_b64 = render_qr_png_via_service(state, &dyn_qris).await;
+    Ok((dyn_qris, png_b64))
+}
+
+pub(crate) async fn render_qr_png_via_service(state: &AppState, text: &str) -> Option<String> {
+    let url = format!("{}/api/qr/render", state.config.qris_service_url);
+    let payload_str = json!({ "text": text }).to_string();
+    let resp = state
+        .http_client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .body(payload_str)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let body = serde_json::from_slice::<Value>(&bytes).ok()?;
+    body["data"]["qr_png_base64"].as_str().map(str::to_string)
 }
 
 pub async fn get_qris_settings(

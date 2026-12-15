@@ -144,4 +144,66 @@ class OrderService extends ChangeNotifier {
     );
     return saleId != null || _errorMessage == null;
   }
+
+  /// Lookup a customer order by scanned Pickup QR code (PKP-... or SWG-PICKUP:PKP-...)
+  Future<OrderModel?> lookupPickupOrder(String rawCode) async {
+    final trimmed = rawCode.trim();
+    if (trimmed.isEmpty) {
+      _setError('Masukkan atau scan kode QR pengambilan terlebih dahulu.');
+      return null;
+    }
+    _setLoading(true);
+    _setError(null);
+    try {
+      final encoded = Uri.encodeComponent(trimmed);
+      final response = await apiClient.get<Map<String, dynamic>>(
+        '/api/v1/orders/pickup/$encoded',
+      );
+      if (response.isSuccess && response.data != null) {
+        return OrderModel.fromJson(response.data!);
+      }
+      _setError(response.message ?? 'Pesanan dengan kode QR tersebut tidak ditemukan.');
+      return null;
+    } catch (e) {
+      _setError(e.toString());
+      return null;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
+  /// Complete pickup for QRIS (handoff confirm only) or COD (collect cash + receipt/report)
+  Future<PickupCompletionResult?> completePickupOrder(
+    String orderId, {
+    int? cashReceivedMinor,
+    String? notes,
+    String? outletId,
+  }) async {
+    _setLoading(true);
+    _setError(null);
+    try {
+      final response = await apiClient.post<Map<String, dynamic>>(
+        '/api/v1/orders/$orderId/complete-pickup',
+        idempotencyKey: _uuid.v7(),
+        body: {
+          if (cashReceivedMinor != null) 'cash_received_minor': cashReceivedMinor,
+          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+        },
+      );
+      if (response.isSuccess && response.data != null) {
+        final result = PickupCompletionResult.fromJson(response.data!);
+        if (outletId != null && outletId.isNotEmpty) {
+          await fetchOrders(outletId: outletId);
+        }
+        return result;
+      }
+      _setError(response.message ?? 'Gagal menyelesaikan pesanan pengambilan.');
+      return null;
+    } catch (e) {
+      _setError(e.toString());
+      return null;
+    } finally {
+      _setLoading(false);
+    }
+  }
 }
