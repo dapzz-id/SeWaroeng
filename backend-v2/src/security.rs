@@ -274,7 +274,10 @@ pub async fn security_headers_middleware(req: Request<Body>, next: Next) -> Resp
 }
 
 pub fn validate_nik(raw: &str) -> Result<String, AppError> {
-    let digits: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    let digits: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
     if digits.len() != 16 || !digits.chars().all(|c| c.is_ascii_digit()) {
         return Err(AppError::validation_field(
             "nik",
@@ -305,7 +308,10 @@ pub fn validate_nib(raw: Option<&str>, required: bool) -> Result<Option<String>,
         }
         return Ok(None);
     }
-    let digits: String = trimmed.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    let digits: String = trimmed
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
     if digits.len() != 13 || !digits.chars().all(|c| c.is_ascii_digit()) {
         return Err(AppError::validation_field(
             "nib",
@@ -315,14 +321,13 @@ pub fn validate_nib(raw: Option<&str>, required: bool) -> Result<Option<String>,
     Ok(Some(digits))
 }
 
-pub fn validate_image_data_url(
-    raw: &str,
-    field: &str,
-    max_len: usize,
-) -> Result<String, AppError> {
+pub fn validate_image_data_url(raw: &str, field: &str, max_len: usize) -> Result<String, AppError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(AppError::validation_field(field, "Berkas gambar tidak boleh kosong."));
+        return Err(AppError::validation_field(
+            field,
+            "Berkas gambar tidak boleh kosong.",
+        ));
     }
     if trimmed.len() > max_len {
         return Err(AppError::validation_field(
@@ -342,7 +347,10 @@ pub fn validate_image_data_url(
     }
     let payload = trimmed.split_once(";base64,").map(|(_, b)| b).unwrap_or("");
     if payload.len() < 16 {
-        return Err(AppError::validation_field(field, "Data gambar tidak valid atau rusak."));
+        return Err(AppError::validation_field(
+            field,
+            "Data gambar tidak valid atau rusak.",
+        ));
     }
     Ok(trimmed.to_string())
 }
@@ -400,9 +408,12 @@ pub fn decrypt_sensitive_pii(encoded: &str, secret_key: &str) -> Result<String, 
     if parts.len() != 3 {
         return Err(AppError::Internal("Malformed PII ciphertext.".to_string()));
     }
-    let nonce = hex::decode(parts[0]).map_err(|_| AppError::Internal("Invalid PII nonce.".to_string()))?;
-    let cipher = hex::decode(parts[1]).map_err(|_| AppError::Internal("Invalid PII cipher.".to_string()))?;
-    let tag = hex::decode(parts[2]).map_err(|_| AppError::Internal("Invalid PII tag.".to_string()))?;
+    let nonce =
+        hex::decode(parts[0]).map_err(|_| AppError::Internal("Invalid PII nonce.".to_string()))?;
+    let cipher =
+        hex::decode(parts[1]).map_err(|_| AppError::Internal("Invalid PII cipher.".to_string()))?;
+    let tag =
+        hex::decode(parts[2]).map_err(|_| AppError::Internal("Invalid PII tag.".to_string()))?;
 
     let (enc_key, mac_key) = derive_pii_keys(secret_key);
     let mut auth_mac = <HmacSha256 as Mac>::new_from_slice(&mac_key)
@@ -425,7 +436,8 @@ pub fn decrypt_sensitive_pii(encoded: &str, secret_key: &str) -> Result<String, 
         plain.push(c ^ block[offset]);
     }
 
-    String::from_utf8(plain).map_err(|_| AppError::Internal("Invalid UTF-8 in PII plaintext.".to_string()))
+    String::from_utf8(plain)
+        .map_err(|_| AppError::Internal("Invalid UTF-8 in PII plaintext.".to_string()))
 }
 
 #[cfg(test)]

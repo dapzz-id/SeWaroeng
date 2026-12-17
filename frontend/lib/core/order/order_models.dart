@@ -27,7 +27,8 @@ class OrderItemModel {
         .map((m) {
           if (m is String) return m;
           if (m is Map<String, dynamic>) {
-            return (m['name'] ?? m['modifier_name'] ?? m['label'] ?? '').toString();
+            return (m['name'] ?? m['modifier_name'] ?? m['label'] ?? '')
+                .toString();
           }
           return '';
         })
@@ -48,16 +49,16 @@ class OrderItemModel {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'product_variant_id': productVariantId,
-        'product_name': productName,
-        'variant_name': variantName,
-        'quantity': quantity,
-        'unit_price_minor': unitPriceMinor,
-        'subtotal_minor': subtotalMinor,
-        'notes': notes,
-        'modifiers': modifierLabels,
-      };
+    'id': id,
+    'product_variant_id': productVariantId,
+    'product_name': productName,
+    'variant_name': variantName,
+    'quantity': quantity,
+    'unit_price_minor': unitPriceMinor,
+    'subtotal_minor': subtotalMinor,
+    'notes': notes,
+    'modifiers': modifierLabels,
+  };
 }
 
 class OrderModel {
@@ -68,10 +69,15 @@ class OrderModel {
   final String? tableName;
   final String? saleId;
   final String orderNumber;
-  final String status; // 'submitted', 'accepted', 'preparing', 'ready', 'served', 'converted', 'completed', 'cancelled'
+  final String
+  status; // 'submitted', 'accepted', 'preparing', 'ready', 'served', 'converted', 'completed', 'cancelled'
   final String paymentMethod; // 'qris' | 'cod'
-  final String paymentStatus; // 'unpaid' | 'pending_qris' | 'paid'
-  final String? pickupCode;
+  final String
+  paymentStatus; // 'unpaid' | 'pending_qris' | 'needs_review' | 'paid'
+  final bool? verified;
+  final String? verificationStatus;
+  final String? verificationMessage;
+  final String? _pickupCode;
   final String? customerName;
   final int totalMinor;
   final String? customerNotes;
@@ -90,7 +96,10 @@ class OrderModel {
     required this.status,
     this.paymentMethod = 'cod',
     this.paymentStatus = 'unpaid',
-    this.pickupCode,
+    this.verified,
+    this.verificationStatus,
+    this.verificationMessage,
+    this._pickupCode,
     this.customerName,
     required this.totalMinor,
     this.customerNotes,
@@ -99,10 +108,16 @@ class OrderModel {
     this.createdAt,
   });
 
-  bool get isQrisOrder => paymentMethod.toLowerCase() == 'qris';
-  bool get isPaymentSettled => paymentStatus.toLowerCase() == 'paid';
+  String? get pickupCode => isQrisUnverified ? null : _pickupCode;
+  bool get isQrisOrder => paymentMethod.trim().toLowerCase() == 'qris';
+  bool get isPaymentSettled =>
+      paymentStatus.toLowerCase() == 'paid' &&
+      (!isQrisOrder ||
+          (verified == true && status.toLowerCase() != 'cancelled'));
+  bool get isQrisUnverified => isQrisOrder && !isPaymentSettled;
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
+    final rawVerified = json['verified'];
     return OrderModel(
       id: json['id'] as String? ?? '',
       tenantId: json['tenant_id'] as String? ?? '',
@@ -116,12 +131,16 @@ class OrderModel {
       status: json['status'] as String? ?? 'submitted',
       paymentMethod: (json['payment_method'] as String?) ?? 'cod',
       paymentStatus: (json['payment_status'] as String?) ?? 'unpaid',
+      verified: rawVerified is bool ? rawVerified : null,
+      verificationStatus: json['verification_status'] as String?,
+      verificationMessage: json['verification_message'] as String?,
       pickupCode: json['pickup_code'] as String?,
       customerName: json['customer_name'] as String?,
       totalMinor: (json['total_minor'] as num?)?.toInt() ?? 0,
       customerNotes: json['customer_notes'] as String?,
       source: json['source'] as String?,
-      items: (json['items'] as List<dynamic>?)
+      items:
+          (json['items'] as List<dynamic>?)
               ?.map((e) => OrderItemModel.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
@@ -130,22 +149,25 @@ class OrderModel {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'tenant_id': tenantId,
-        'outlet_id': outletId,
-        'table_id': tableId,
-        'sale_id': saleId,
-        'order_number': orderNumber,
-        'status': status,
-        'payment_method': paymentMethod,
-        'payment_status': paymentStatus,
-        'pickup_code': pickupCode,
-        'customer_name': customerName,
-        'total_minor': totalMinor,
-        'customer_notes': customerNotes,
-        'source': source,
-        'items': items.map((i) => i.toJson()).toList(),
-      };
+    'id': id,
+    'tenant_id': tenantId,
+    'outlet_id': outletId,
+    'table_id': tableId,
+    'sale_id': saleId,
+    'order_number': orderNumber,
+    'status': status,
+    'payment_method': paymentMethod,
+    'payment_status': paymentStatus,
+    'verified': verified,
+    'verification_status': verificationStatus,
+    'verification_message': verificationMessage,
+    'pickup_code': pickupCode,
+    'customer_name': customerName,
+    'total_minor': totalMinor,
+    'customer_notes': customerNotes,
+    'source': source,
+    'items': items.map((i) => i.toJson()).toList(),
+  };
 }
 
 class PickupCompletionResult {

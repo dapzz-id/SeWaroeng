@@ -1,7 +1,10 @@
 use crate::{
     db::{begin_tenant_tx, ensure_default_accounts, write_audit_log},
     error::AppError,
-    handlers::inventory::apply_inventory_delta,
+    handlers::{
+        inventory::apply_inventory_delta,
+        payments::{qris_orders_allow_receipt, QRIS_REVIEW_MESSAGE},
+    },
     middleware_auth::{AuthUserContext, TenantContext},
     queue::enqueue_job_tx,
     response::ApiResponse,
@@ -220,11 +223,18 @@ pub async fn pos_catalog(
                 let vid = vr.try_get::<Uuid, _>("id").unwrap_or_default();
                 let price: i64 = vr.try_get("unit_price_minor").unwrap_or(0);
                 let price_id = vr.try_get::<Option<Uuid>, _>("price_id").ok().flatten();
-                let inv_id = vr.try_get::<Option<Uuid>, _>("inventory_item_id").ok().flatten();
+                let inv_id = vr
+                    .try_get::<Option<Uuid>, _>("inventory_item_id")
+                    .ok()
+                    .flatten();
                 let stock_avail = vr.try_get::<f64, _>("stock_available").unwrap_or(0.0);
                 let stock_reorder = vr.try_get::<f64, _>("stock_reorder_level").unwrap_or(0.0);
-                let stock_unit = vr.try_get::<String, _>("stock_unit").unwrap_or_else(|_| "pcs".to_string());
-                let allow_neg = vr.try_get::<bool, _>("allow_negative_stock").unwrap_or(false);
+                let stock_unit = vr
+                    .try_get::<String, _>("stock_unit")
+                    .unwrap_or_else(|_| "pcs".to_string());
+                let allow_neg = vr
+                    .try_get::<bool, _>("allow_negative_stock")
+                    .unwrap_or(false);
                 let resolved_price = if price_id.is_some() || price > 0 {
                     json!({
                         "price_id": price_id.unwrap_or(vid),
@@ -288,7 +298,9 @@ pub async fn pos_catalog(
                     })
                 })
                 .collect();
-            let sel_mode = mg.try_get::<String, _>("selection_mode").unwrap_or_else(|_| "multiple".to_string());
+            let sel_mode = mg
+                .try_get::<String, _>("selection_mode")
+                .unwrap_or_else(|_| "multiple".to_string());
             mod_groups.push(json!({
                 "id": mg_id,
                 "name": mg.try_get::<String, _>("name").ok(),
@@ -501,7 +513,9 @@ async fn write_sale_items_and_totals(
         .await?
         .ok_or_else(|| AppError::not_found("Product variant not found.", "VARIANT_NOT_FOUND"))?;
 
-        let unit_price: i64 = var_row.try_get::<Option<i64>, _>("price_amount")?.unwrap_or(0);
+        let unit_price: i64 = var_row
+            .try_get::<Option<i64>, _>("price_amount")?
+            .unwrap_or(0);
         let price_id: Option<Uuid> = var_row.try_get("price_id")?;
         let product_name: String = var_row.try_get("product_name")?;
         let variant_name: String = var_row.try_get("variant_name")?;
@@ -701,7 +715,7 @@ pub async fn create_sale(
     let ref_num = format!(
         "SLS-{}-{}",
         Utc::now().format("%Y%m%d"),
-        &sale_id.to_string()[..6].to_uppercase()
+        sale_id.simple().to_string()[20..32].to_uppercase()
     );
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
@@ -768,16 +782,21 @@ pub async fn update_sale(
     ctx.require_permission("pos.create")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let s = sqlx::query("SELECT outlet_id, status FROM sales WHERE tenant_id = $1 AND id = $2 FOR UPDATE")
-        .bind(ctx.tenant_id)
-        .bind(sale_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::not_found("Sale not found.", "SALE_NOT_FOUND"))?;
+    let s = sqlx::query(
+        "SELECT outlet_id, status FROM sales WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(sale_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Sale not found.", "SALE_NOT_FOUND"))?;
 
     let status: String = s.try_get("status")?;
     if status != "open" {
-        return Err(AppError::bad_request("Only open sales can be updated.", "SALE_NOT_OPEN"));
+        return Err(AppError::bad_request(
+            "Only open sales can be updated.",
+            "SALE_NOT_OPEN",
+        ));
     }
     let outlet_id: Uuid = s.try_get("outlet_id")?;
 
@@ -866,12 +885,14 @@ pub async fn apply_voucher(
     .min(subtotal);
 
     let total = (subtotal - disc + tax).max(0);
-    sqlx::query("UPDATE sales SET discount_minor = $1, total_minor = $2, updated_at = NOW() WHERE id = $3")
-        .bind(disc)
-        .bind(total)
-        .bind(sale_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE sales SET discount_minor = $1, total_minor = $2, updated_at = NOW() WHERE id = $3",
+    )
+    .bind(disc)
+    .bind(total)
+    .bind(sale_id)
+    .execute(&mut *tx)
+    .await?;
 
     let data = load_formatted_sale(&mut tx, ctx.tenant_id, sale_id).await?;
     tx.commit().await?;
@@ -923,7 +944,10 @@ pub async fn finalize_sale(
     .ok_or_else(|| AppError::not_found("Sale not found.", "SALE_NOT_FOUND"))?;
 
     if s.try_get::<String, _>("status")? != "open" {
-        return Err(AppError::bad_request("Sale is already finalized or cancelled.", "SALE_NOT_OPEN"));
+        return Err(AppError::bad_request(
+            "Sale is already finalized or cancelled.",
+            "SALE_NOT_OPEN",
+        ));
     }
 
     let outlet_id: Uuid = s.try_get("outlet_id")?;
@@ -944,6 +968,60 @@ pub async fn finalize_sale(
         .unwrap_or_else(|| s.try_get("tax_minor").unwrap_or(0))
         .max(0);
     let total_minor: i64 = (subtotal_minor - discount_minor).max(0) + tax_minor;
+
+    // Record payment only when payment_method is explicitly supplied on finalize
+    let explicit_pay_method = payload
+        .as_ref()
+        .and_then(|p| p.payment_method.as_deref())
+        .map(str::trim)
+        .filter(|m| !m.is_empty());
+    let pay_method = explicit_pay_method.unwrap_or("cash");
+    let pay_amount = payload
+        .as_ref()
+        .and_then(|p| p.amount_minor)
+        .unwrap_or(total_minor)
+        .max(0);
+
+    if !ctx.can_access_outlet(outlet_id) {
+        return Err(AppError::forbidden(
+            "Akses outlet ditolak.",
+            "FORBIDDEN_OUTLET",
+        ));
+    }
+    // A linked QRIS order may be invoiced here, but only reconciliation can pay it.
+    let linked = sqlx::query(
+        "SELECT status, outlet_id, total_minor FROM orders
+         WHERE tenant_id=$1 AND sale_id=$2 AND lower(btrim(payment_method))='qris'
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(ctx.tenant_id)
+    .bind(sale_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !linked.is_empty() {
+        let mut due = 0_i64;
+        for row in linked {
+            if row.try_get::<Uuid, _>("outlet_id")? != outlet_id
+                || row.try_get::<String, _>("status")? == "cancelled"
+            {
+                return Err(AppError::conflict(
+                    QRIS_REVIEW_MESSAGE,
+                    "PAYMENT_VERIFICATION_REQUIRED",
+                ));
+            }
+            due = due
+                .checked_add(row.try_get("total_minor")?)
+                .ok_or_else(|| {
+                    AppError::conflict(QRIS_REVIEW_MESSAGE, "PAYMENT_VERIFICATION_REQUIRED")
+                })?;
+        }
+        if explicit_pay_method.is_some() || total_minor <= 0 || total_minor != due {
+            return Err(AppError::conflict(
+                QRIS_REVIEW_MESSAGE,
+                "PAYMENT_VERIFICATION_REQUIRED",
+            ));
+        }
+    }
 
     // Resolve outlet inventory location for stock deduction
     let loc_id_opt: Option<Uuid> = sqlx::query_scalar(
@@ -1063,25 +1141,12 @@ pub async fn finalize_sale(
     .execute(&mut *tx)
     .await?;
 
-    // Record payment only when payment_method is explicitly supplied on finalize
-    let explicit_pay_method = payload
-        .as_ref()
-        .and_then(|p| p.payment_method.as_deref())
-        .map(str::trim)
-        .filter(|m| !m.is_empty());
-    let pay_method = explicit_pay_method.unwrap_or("cash");
-    let pay_amount = payload
-        .as_ref()
-        .and_then(|p| p.amount_minor)
-        .unwrap_or(total_minor)
-        .max(0);
-
     if explicit_pay_method.is_some() && pay_amount > 0 {
         let pay_id = Uuid::now_v7();
         let pay_ref = format!(
             "PAY-{}-{}",
             Utc::now().format("%Y%m%d"),
-            &pay_id.to_string()[..6].to_uppercase()
+            pay_id.simple().to_string()[20..32].to_uppercase()
         );
         sqlx::query(
             r#"
@@ -1135,92 +1200,95 @@ pub async fn finalize_sale(
         }
     }
 
-    // Issue Receipt
-    let rcp_id = Uuid::now_v7();
-    let rcp_num = format!(
-        "RCP-{}-{}",
-        Utc::now().format("%Y%m%d"),
-        &rcp_id.to_string()[..6].to_uppercase()
-    );
-    sqlx::query(
-        r#"
-        INSERT INTO receipts (id, tenant_id, outlet_id, sale_id, receipt_number, issued_at, reprint_count, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, NOW(), 0, NOW(), NOW())
-        ON CONFLICT (tenant_id, sale_id) DO NOTHING
-        "#,
-    )
-    .bind(rcp_id)
-    .bind(ctx.tenant_id)
-    .bind(outlet_id)
-    .bind(sale_id)
-    .bind(&rcp_num)
-    .execute(&mut *tx)
-    .await?;
-
-    // Post balanced double-entry journal entry if total > 0
-    if total_minor > 0 {
-        let _ = ensure_default_accounts(&mut tx, ctx.tenant_id).await;
-        let debit_code = if pay_method == "cash" { "1000" } else { "1100" };
-        let debit_acc: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1",
+    // Issue receipt and post revenue journal only once settled at finalize time (or zero-total).
+    // Bills finalized without payment_method wait for payment settlement/reconciliation.
+    if (explicit_pay_method.is_some() && pay_amount >= total_minor) || total_minor == 0 {
+        let rcp_id = Uuid::now_v7();
+        let rcp_num = format!(
+            "RCP-{}-{}",
+            Utc::now().format("%Y%m%d"),
+            rcp_id.simple().to_string()[20..32].to_uppercase()
+        );
+        sqlx::query(
+            r#"
+            INSERT INTO receipts (id, tenant_id, outlet_id, sale_id, receipt_number, issued_at, reprint_count, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, NOW(), 0, NOW(), NOW())
+            ON CONFLICT (tenant_id, sale_id) DO NOTHING
+            "#,
         )
+        .bind(rcp_id)
         .bind(ctx.tenant_id)
-        .bind(debit_code)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let rev_acc: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM accounts WHERE tenant_id = $1 AND code = '4000' LIMIT 1",
-        )
-        .bind(ctx.tenant_id)
-        .fetch_optional(&mut *tx)
+        .bind(outlet_id)
+        .bind(sale_id)
+        .bind(&rcp_num)
+        .execute(&mut *tx)
         .await?;
 
-        if let (Some(da), Some(ra)) = (debit_acc, rev_acc) {
-            let je_id = Uuid::now_v7();
-            let je_num = format!(
-                "JRN-{}-{}",
-                Utc::now().format("%Y%m%d"),
-                &je_id.to_string()[..6].to_uppercase()
-            );
-            sqlx::query(
-                r#"
-                INSERT INTO journal_entries (
-                    id, tenant_id, outlet_id, entry_number, entry_date, status, source_type, source_id, description, posted_at, posted_by, created_at, updated_at
+        // Post balanced double-entry journal entry if total > 0
+        if total_minor > 0 {
+            let _ = ensure_default_accounts(&mut tx, ctx.tenant_id).await;
+            let debit_code = if pay_method == "cash" { "1000" } else { "1100" };
+            let debit_acc: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1",
+            )
+            .bind(ctx.tenant_id)
+            .bind(debit_code)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let rev_acc: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM accounts WHERE tenant_id = $1 AND code = '4000' LIMIT 1",
+            )
+            .bind(ctx.tenant_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if let (Some(da), Some(ra)) = (debit_acc, rev_acc) {
+                let je_id = Uuid::now_v7();
+                let je_num = format!(
+                    "JRN-{}-{}",
+                    Utc::now().format("%Y%m%d"),
+                    je_id.simple().to_string()[20..32].to_uppercase()
+                );
+                sqlx::query(
+                    r#"
+                    INSERT INTO journal_entries (
+                        id, tenant_id, outlet_id, entry_number, entry_date, status, source_type, source_id, description, posted_at, posted_by, created_at, updated_at
+                    )
+                    VALUES ($1, $2, $3, $4, CURRENT_DATE, 'posted', 'sale', $5, $6, NOW(), $7, NOW(), NOW())
+                    "#,
                 )
-                VALUES ($1, $2, $3, $4, CURRENT_DATE, 'posted', 'sale', $5, $6, NOW(), $7, NOW(), NOW())
-                "#,
-            )
-            .bind(je_id)
-            .bind(ctx.tenant_id)
-            .bind(outlet_id)
-            .bind(&je_num)
-            .bind(sale_id)
-            .bind(format!("POS Sale {ref_num} (disc: {discount_minor})"))
-            .bind(auth.user_id)
-            .execute(&mut *tx)
-            .await?;
+                .bind(je_id)
+                .bind(ctx.tenant_id)
+                .bind(outlet_id)
+                .bind(&je_num)
+                .bind(sale_id)
+                .bind(format!("POS Sale {ref_num} (disc: {discount_minor})"))
+                .bind(auth.user_id)
+                .execute(&mut *tx)
+                .await?;
 
-            sqlx::query(
-                "INSERT INTO journal_lines (id, tenant_id, journal_entry_id, account_id, debit_minor, credit_minor, description, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 0, 'Cash/Clearing receipt', NOW(), NOW())",
-            )
-            .bind(Uuid::now_v7())
-            .bind(ctx.tenant_id)
-            .bind(je_id)
-            .bind(da)
-            .bind(total_minor)
-            .execute(&mut *tx)
-            .await?;
+                sqlx::query(
+                    "INSERT INTO journal_lines (id, tenant_id, journal_entry_id, account_id, debit_minor, credit_minor, description, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 0, 'Cash/Clearing receipt', NOW(), NOW())",
+                )
+                .bind(Uuid::now_v7())
+                .bind(ctx.tenant_id)
+                .bind(je_id)
+                .bind(da)
+                .bind(total_minor)
+                .execute(&mut *tx)
+                .await?;
 
-            sqlx::query(
-                "INSERT INTO journal_lines (id, tenant_id, journal_entry_id, account_id, debit_minor, credit_minor, description, created_at, updated_at) VALUES ($1, $2, $3, $4, 0, $5, 'Sales revenue', NOW(), NOW())",
-            )
-            .bind(Uuid::now_v7())
-            .bind(ctx.tenant_id)
-            .bind(je_id)
-            .bind(ra)
-            .bind(total_minor)
-            .execute(&mut *tx)
-            .await?;
+                sqlx::query(
+                    "INSERT INTO journal_lines (id, tenant_id, journal_entry_id, account_id, debit_minor, credit_minor, description, created_at, updated_at) VALUES ($1, $2, $3, $4, 0, $5, 'Sales revenue', NOW(), NOW())",
+                )
+                .bind(Uuid::now_v7())
+                .bind(ctx.tenant_id)
+                .bind(je_id)
+                .bind(ra)
+                .bind(total_minor)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
     }
 
@@ -1282,6 +1350,33 @@ pub async fn cancel_sale(
     Ok(ApiResponse::ok(data, Some("Sale cancelled.")))
 }
 
+async fn check_receipt_access(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ctx: &TenantContext,
+    sale_id: Uuid,
+) -> Result<(), AppError> {
+    let outlet: Uuid =
+        sqlx::query_scalar("SELECT outlet_id FROM sales WHERE tenant_id=$1 AND id=$2 FOR SHARE")
+            .bind(ctx.tenant_id)
+            .bind(sale_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| AppError::not_found("Sale not found.", "SALE_NOT_FOUND"))?;
+    if !ctx.can_access_outlet(outlet) {
+        return Err(AppError::forbidden(
+            "Akses outlet ditolak.",
+            "FORBIDDEN_OUTLET",
+        ));
+    }
+    if !qris_orders_allow_receipt(tx, ctx.tenant_id, sale_id).await? {
+        return Err(AppError::conflict(
+            QRIS_REVIEW_MESSAGE,
+            "PAYMENT_VERIFICATION_REQUIRED",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn show_receipt(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1292,6 +1387,8 @@ pub async fn show_receipt(
     ctx.require_permission("receipt.view")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
+    check_receipt_access(&mut tx, &ctx, sale_id).await?;
+
     let sale = load_formatted_sale(&mut tx, ctx.tenant_id, sale_id).await?;
     let rcp = sqlx::query(
         "SELECT id, receipt_number, issued_at, reprint_count, last_reprinted_at FROM receipts WHERE tenant_id = $1 AND sale_id = $2 LIMIT 1",
@@ -1301,13 +1398,25 @@ pub async fn show_receipt(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let outlet_id: Option<Uuid> = sale["outlet_id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
-    let cashier_id: Option<Uuid> = sale["cashier_user_id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
+    let Some(rcp_row) = rcp else {
+        return Err(AppError::conflict(
+            "Struk belum diterbitkan karena pembayaran belum terverifikasi lunas.",
+            "RECEIPT_NOT_ISSUED",
+        ));
+    };
 
-    let tenant_name: Option<String> = sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1 LIMIT 1")
-        .bind(ctx.tenant_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let outlet_id: Option<Uuid> = sale["outlet_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok());
+    let cashier_id: Option<Uuid> = sale["cashier_user_id"]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok());
+
+    let tenant_name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1 LIMIT 1")
+            .bind(ctx.tenant_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let outlet_row = if let Some(oid) = outlet_id {
         sqlx::query("SELECT name, address, phone_number FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1")
@@ -1338,33 +1447,26 @@ pub async fn show_receipt(
 
     tx.commit().await?;
 
-    let receipt_number = rcp
-        .as_ref()
-        .and_then(|r| r.try_get::<String, _>("receipt_number").ok())
-        .unwrap_or_else(|| format!("RCP-{}", sale["reference_number"].as_str().unwrap_or("000")));
-    let issued_at = rcp
-        .as_ref()
-        .and_then(|r| r.try_get::<Option<DateTime<Utc>>, _>("issued_at").ok().flatten())
+    let receipt_number = rcp_row.try_get::<String, _>("receipt_number")?;
+    let issued_at = rcp_row
+        .try_get::<Option<DateTime<Utc>>, _>("issued_at")
+        .ok()
+        .flatten()
         .map(|d| d.to_rfc3339())
         .or_else(|| sale["finalized_at"].as_str().map(str::to_string));
-    let reprint_count = rcp
-        .as_ref()
-        .and_then(|r| r.try_get::<i32, _>("reprint_count").ok())
-        .unwrap_or(0);
+    let reprint_count = rcp_row.try_get::<i32, _>("reprint_count").unwrap_or(0);
 
-    let rcp_json = rcp
-        .map(|r| {
-            let issued: Option<DateTime<Utc>> = r.try_get("issued_at").ok().flatten();
-            let repr: Option<DateTime<Utc>> = r.try_get("last_reprinted_at").ok().flatten();
-            json!({
-                "id": r.try_get::<Uuid, _>("id").ok(),
-                "receipt_number": r.try_get::<String, _>("receipt_number").ok(),
-                "issued_at": issued.map(|d| d.to_rfc3339()),
-                "reprint_count": r.try_get::<i32, _>("reprint_count").unwrap_or(0),
-                "last_reprinted_at": repr.map(|d| d.to_rfc3339()),
-            })
+    let rcp_json = {
+        let issued: Option<DateTime<Utc>> = rcp_row.try_get("issued_at").ok().flatten();
+        let repr: Option<DateTime<Utc>> = rcp_row.try_get("last_reprinted_at").ok().flatten();
+        json!({
+            "id": rcp_row.try_get::<Uuid, _>("id").ok(),
+            "receipt_number": receipt_number,
+            "issued_at": issued.map(|d| d.to_rfc3339()),
+            "reprint_count": reprint_count,
+            "last_reprinted_at": repr.map(|d| d.to_rfc3339()),
         })
-        .unwrap_or(Value::Null);
+    };
 
     let receipt_items: Vec<Value> = sale["items"]
         .as_array()
@@ -1436,23 +1538,36 @@ pub async fn show_receipt(
     ))
 }
 
-pub async fn reprint_receipt(
+pub(crate) async fn reprint_receipt(
     State(state): State<AppState>,
     headers: HeaderMap,
     auth: AuthUserContext,
     Path(sale_id): Path<Uuid>,
+    replay: Option<axum::Extension<crate::idempotency::ReprintReplay>>,
 ) -> Result<Response, AppError> {
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("receipt.reprint")?;
 
+    if replay.is_some() {
+        return show_receipt(State(state), headers, auth, Path(sale_id)).await;
+    }
+
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    sqlx::query(
+    check_receipt_access(&mut tx, &ctx, sale_id).await?;
+
+    let updated = sqlx::query(
         "UPDATE receipts SET reprint_count = reprint_count + 1, last_reprinted_at = NOW(), updated_at = NOW() WHERE tenant_id = $1 AND sale_id = $2",
     )
     .bind(ctx.tenant_id)
     .bind(sale_id)
     .execute(&mut *tx)
     .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::conflict(
+            "Struk belum diterbitkan karena pembayaran belum terverifikasi lunas.",
+            "RECEIPT_NOT_ISSUED",
+        ));
+    }
     tx.commit().await?;
 
     show_receipt(State(state), headers, auth, Path(sale_id)).await

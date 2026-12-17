@@ -5,7 +5,10 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 use uuid::Uuid;
 
-pub async fn create_pg_pool(database_url: &str, max_connections: u32) -> Result<PgPool, sqlx::Error> {
+pub async fn create_pg_pool(
+    database_url: &str,
+    max_connections: u32,
+) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
         .max_connections(max_connections)
         .acquire_timeout(Duration::from_secs(8))
@@ -242,10 +245,11 @@ pub async fn ensure_v2_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
 
 /// Seeds practical Indonesian default divisions for a tenant if none exist yet.
 pub async fn ensure_default_divisions(pool: &PgPool, tenant_id: Uuid) -> Result<(), AppError> {
-    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tenant_divisions WHERE tenant_id = $1")
-        .bind(tenant_id)
-        .fetch_one(pool)
-        .await?;
+    let existing: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM tenant_divisions WHERE tenant_id = $1")
+            .bind(tenant_id)
+            .fetch_one(pool)
+            .await?;
 
     if existing > 0 {
         return Ok(());

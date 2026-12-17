@@ -16,11 +16,7 @@ pub struct ApiEnvelope<T: Serialize> {
 pub struct ApiResponse;
 
 impl ApiResponse {
-    pub fn success<T: Serialize>(
-        data: T,
-        message: Option<&str>,
-        status: StatusCode,
-    ) -> Response {
+    pub fn success<T: Serialize>(data: T, message: Option<&str>, status: StatusCode) -> Response {
         let body = ApiEnvelope {
             data,
             meta: json!({}),

@@ -451,7 +451,10 @@ pub async fn publish_version(
         .await?;
 
     tx.commit().await?;
-    Ok(ApiResponse::ok(json!({ "id": version_id, "status": "published" }), Some("Recipe version published.")))
+    Ok(ApiResponse::ok(
+        json!({ "id": version_id, "status": "published" }),
+        Some("Recipe version published."),
+    ))
 }
 
 pub async fn archive_version(
@@ -471,7 +474,10 @@ pub async fn archive_version(
         .await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(json!({ "id": version_id, "status": "archived" }), Some("Recipe version archived.")))
+    Ok(ApiResponse::ok(
+        json!({ "id": version_id, "status": "archived" }),
+        Some("Recipe version archived."),
+    ))
 }
 
 pub async fn resolve_and_cost(
@@ -515,7 +521,11 @@ pub async fn resolve_and_cost(
         let qty: f64 = c.try_get("quantity").unwrap_or(0.0);
         let waste: f64 = c.try_get("waste_factor").unwrap_or(0.0);
         let unit_cost: i64 = c.try_get("avg_cost_minor").unwrap_or(0);
-        let effective_qty = if waste < 1.0 { qty / (1.0 - waste) } else { qty };
+        let effective_qty = if waste < 1.0 {
+            qty / (1.0 - waste)
+        } else {
+            qty
+        };
         let line_cost = (effective_qty * unit_cost as f64).round() as i64;
         total_cost_minor += line_cost;
         lines.push(json!({

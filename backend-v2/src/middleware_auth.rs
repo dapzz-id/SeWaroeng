@@ -41,7 +41,9 @@ impl FromRequestParts<AppState> for AuthUserContext {
         let raw_token = auth_header
             .strip_prefix("Bearer ")
             .or_else(|| auth_header.strip_prefix("bearer "))
-            .ok_or_else(|| AppError::unauthorized("Invalid authorization scheme.", "UNAUTHENTICATED"))?;
+            .ok_or_else(|| {
+                AppError::unauthorized("Invalid authorization scheme.", "UNAUTHENTICATED")
+            })?;
 
         let (token_id_opt, token_hash) = parse_bearer_token(raw_token)
             .ok_or_else(|| AppError::unauthorized("Invalid bearer token.", "UNAUTHENTICATED"))?;
@@ -142,7 +144,10 @@ impl TenantContext {
     }
 
     pub fn require_permission(&self, permission: &str) -> Result<(), AppError> {
-        if self.is_owner() || self.permissions.contains(permission) || self.permissions.contains("*") {
+        if self.is_owner()
+            || self.permissions.contains(permission)
+            || self.permissions.contains("*")
+        {
             Ok(())
         } else {
             Err(AppError::forbidden(

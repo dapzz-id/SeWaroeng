@@ -137,7 +137,11 @@ pub async fn dashboard_index(
     .await?;
 
     let net_sales = gross_sales - refunds_minor;
-    let aov = if tx_count > 0 { net_sales / tx_count } else { 0 };
+    let aov = if tx_count > 0 {
+        net_sales / tx_count
+    } else {
+        0
+    };
     let gross_profit = net_sales - cogs_minor;
 
     let top_prod_rows = sqlx::query(
@@ -451,7 +455,10 @@ pub async fn ai_copilot_query(
     tx.commit().await?;
 
     let q_lower = question.to_lowercase();
-    let answer = if q_lower.contains("stok") || q_lower.contains("habis") || q_lower.contains("opname") {
+    let answer = if q_lower.contains("stok")
+        || q_lower.contains("habis")
+        || q_lower.contains("opname")
+    {
         format!(
             "Saat ini terdapat {} item stok di bawah batas reorder. Disarankan melakukan stock opname atau membuat Purchase Order restock hari ini.",
             low_stock_cnt
@@ -472,7 +479,10 @@ pub async fn ai_copilot_query(
         )
     };
 
-    let intent = if q_lower.contains("stok") || q_lower.contains("habis") || q_lower.contains("opname") {
+    let intent = if q_lower.contains("stok")
+        || q_lower.contains("habis")
+        || q_lower.contains("opname")
+    {
         "inventory_low_stock"
     } else if q_lower.contains("laris") || q_lower.contains("produk") || q_lower.contains("menu") {
         "top_products"
@@ -598,7 +608,10 @@ pub async fn mark_read(
     .await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(json!({ "id": notification_id, "read": true }), None))
+    Ok(ApiResponse::ok(
+        json!({ "id": notification_id, "read": true }),
+        None,
+    ))
 }
 
 pub async fn mark_all_read(

@@ -118,7 +118,10 @@ pub fn validate_available_stock_delta(
     let after_on_hand = on_hand + delta;
     if delta < Decimal::ZERO && !allow_negative && (available + delta) < Decimal::ZERO {
         return Err(AppError::conflict(
-            format!("Stok tidak mencukupi. Tersedia: {available}, Diminta: {}", -delta),
+            format!(
+                "Stok tidak mencukupi. Tersedia: {available}, Diminta: {}",
+                -delta
+            ),
             "INSUFFICIENT_STOCK",
         ));
     }
@@ -184,11 +187,13 @@ pub async fn apply_inventory_delta(
 
     if let Some(ref row) = existing {
         let bal_id: Uuid = row.try_get("id")?;
-        sqlx::query("UPDATE inventory_item_locations SET on_hand = $1, updated_at = NOW() WHERE id = $2")
-            .bind(after_on_hand)
-            .bind(bal_id)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "UPDATE inventory_item_locations SET on_hand = $1, updated_at = NOW() WHERE id = $2",
+        )
+        .bind(after_on_hand)
+        .bind(bal_id)
+        .execute(&mut **tx)
+        .await?;
     } else {
         sqlx::query(
             r#"
@@ -354,7 +359,10 @@ pub async fn create_location(
 
     let name = payload.name.trim();
     if name.is_empty() {
-        return Err(AppError::validation_field("name", "Location name is required."));
+        return Err(AppError::validation_field(
+            "name",
+            "Location name is required.",
+        ));
     }
 
     let id = Uuid::now_v7();
@@ -885,11 +893,14 @@ pub async fn store_adjustment(
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("inventory.adjust")?;
 
-    let m_type = payload.movement_type.as_deref().unwrap_or(if payload.quantity >= Decimal::ZERO {
-        "adjustment_in"
-    } else {
-        "adjustment_out"
-    });
+    let m_type = payload
+        .movement_type
+        .as_deref()
+        .unwrap_or(if payload.quantity >= Decimal::ZERO {
+            "adjustment_in"
+        } else {
+            "adjustment_out"
+        });
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
     let (mov_id, before_qty, after_qty) = apply_inventory_delta(
@@ -1403,7 +1414,10 @@ pub async fn create_transfer(
         ));
     }
     if payload.items.is_empty() {
-        return Err(AppError::validation_field("items", "At least one item is required."));
+        return Err(AppError::validation_field(
+            "items",
+            "At least one item is required.",
+        ));
     }
 
     let id = Uuid::now_v7();
@@ -1537,7 +1551,10 @@ pub async fn dispatch_transfer(
 
     let status: String = t.try_get("status")?;
     if status != "draft" && status != "pending" {
-        return Err(AppError::bad_request("Transfer already dispatched.", "INVALID_STATUS"));
+        return Err(AppError::bad_request(
+            "Transfer already dispatched.",
+            "INVALID_STATUS",
+        ));
     }
     let source_id: Uuid = t.try_get("source_location_id")?;
 
@@ -1604,7 +1621,10 @@ pub async fn receive_transfer(
 
     let status: String = t.try_get("status")?;
     if status != "in_transit" {
-        return Err(AppError::bad_request("Transfer must be in_transit before receiving.", "INVALID_STATUS"));
+        return Err(AppError::bad_request(
+            "Transfer must be in_transit before receiving.",
+            "INVALID_STATUS",
+        ));
     }
     let dest_id: Uuid = t.try_get("destination_location_id")?;
 
@@ -1666,14 +1686,16 @@ mod tests {
         assert_eq!(ok.expect("1 unit left"), Decimal::ZERO);
 
         // Concurrent 2nd request sees on_hand=0 after FOR UPDATE -> 409 conflict
-        let err = validate_available_stock_delta(
-            Decimal::ZERO,
-            Decimal::ZERO,
-            Decimal::from(-1),
-            false,
-        )
-        .expect_err("must reject 2nd buyer when stock is 0");
-        assert!(matches!(err, AppError::Conflict { code: "INSUFFICIENT_STOCK", .. }));
+        let err =
+            validate_available_stock_delta(Decimal::ZERO, Decimal::ZERO, Decimal::from(-1), false)
+                .expect_err("must reject 2nd buyer when stock is 0");
+        assert!(matches!(
+            err,
+            AppError::Conflict {
+                code: "INSUFFICIENT_STOCK",
+                ..
+            }
+        ));
 
         // Reserved qty reduces sellable availability (on_hand 2, reserved 2 -> cannot take 1)
         let reserved_err = validate_available_stock_delta(
@@ -1683,6 +1705,12 @@ mod tests {
             false,
         )
         .expect_err("must respect reserved qty");
-        assert!(matches!(reserved_err, AppError::Conflict { code: "INSUFFICIENT_STOCK", .. }));
+        assert!(matches!(
+            reserved_err,
+            AppError::Conflict {
+                code: "INSUFFICIENT_STOCK",
+                ..
+            }
+        ));
     }
 }

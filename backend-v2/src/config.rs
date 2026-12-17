@@ -12,6 +12,7 @@ pub struct AppConfig {
     pub email_api_key: Option<String>,
     pub email_from: String,
     pub pii_encryption_key: String,
+    pub public_order_qris_enabled: bool,
 }
 
 impl AppConfig {
@@ -22,8 +23,9 @@ impl AppConfig {
             .parse::<u16>()
             .map_err(|_| "PORT must be a valid u16 integer".to_string())?;
 
-        let database_url = env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://postgres:postgres@127.0.0.1:5432/sewaroeng".to_string());
+        let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgres://postgres:postgres@127.0.0.1:5432/sewaroeng".to_string()
+        });
 
         let db_max_connections = env::var("DB_MAX_CONNECTIONS")
             .unwrap_or_else(|_| "20".to_string())
@@ -64,6 +66,14 @@ impl AppConfig {
             .filter(|s| s.len() >= 16)
             .unwrap_or_else(|| format!("uupdp-v1::{database_url}"));
 
+        let public_order_qris_enabled = env::var("PUBLIC_ORDER_QRIS_ENABLED")
+            .ok()
+            .map(|s| {
+                let norm = s.trim().to_ascii_lowercase();
+                norm == "true" || norm == "1"
+            })
+            .unwrap_or(false);
+
         Ok(Self {
             host,
             port,
@@ -75,6 +85,7 @@ impl AppConfig {
             email_api_key,
             email_from,
             pii_encryption_key,
+            public_order_qris_enabled,
         })
     }
 }

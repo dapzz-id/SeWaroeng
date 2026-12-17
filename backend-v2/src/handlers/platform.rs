@@ -498,7 +498,9 @@ pub async fn assign_plan(
         "subscription",
         Some(sub_id),
         None,
-        Some(json!({ "plan_id": payload.plan_id, "plan_name": plan_name, "transition": transition })),
+        Some(
+            json!({ "plan_id": payload.plan_id, "plan_name": plan_name, "transition": transition }),
+        ),
         auth.request_id.as_deref(),
         auth.client_ip.as_deref(),
         auth.user_agent.as_deref(),
@@ -599,7 +601,11 @@ pub async fn toggle_payment_provider(
             "provider": r.try_get::<String, _>("provider")?,
             "is_enabled": r.try_get::<bool, _>("is_enabled")?,
         }),
-        Some(if enable { "Provider enabled." } else { "Provider disabled." }),
+        Some(if enable {
+            "Provider enabled."
+        } else {
+            "Provider disabled."
+        }),
     ))
 }
 
@@ -807,11 +813,12 @@ pub async fn tenant_subscription_usage(
     ctx.require_permission("subscription.view")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let outlets_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM outlets WHERE tenant_id = $1 AND is_active = true")
-            .bind(ctx.tenant_id)
-            .fetch_one(&mut *tx)
-            .await?;
+    let outlets_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM outlets WHERE tenant_id = $1 AND is_active = true",
+    )
+    .bind(ctx.tenant_id)
+    .fetch_one(&mut *tx)
+    .await?;
     let staff_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_tenant_memberships WHERE tenant_id = $1 AND status = 'active'",
     )
@@ -944,7 +951,10 @@ pub async fn tenant_subscription_cancel(
     .await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(json!({ "status": "cancelled" }), Some("Subscription cancelled.")))
+    Ok(ApiResponse::ok(
+        json!({ "status": "cancelled" }),
+        Some("Subscription cancelled."),
+    ))
 }
 
 // --- WhatsApp Tenant Connection & Messaging ---
@@ -1199,10 +1209,11 @@ pub async fn whatsapp_query(
     let query_text = body["query"].as_str().unwrap_or("summary");
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let msg_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM whatsapp_messages WHERE tenant_id = $1")
-        .bind(ctx.tenant_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let msg_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM whatsapp_messages WHERE tenant_id = $1")
+            .bind(ctx.tenant_id)
+            .fetch_one(&mut *tx)
+            .await?;
     let sales_today: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(total_minor), 0)::BIGINT FROM sales WHERE tenant_id = $1 AND status = 'finalized' AND finalized_at::date = CURRENT_DATE",
     )
@@ -1270,9 +1281,7 @@ pub async fn whatsapp_update_preferences(
     Ok(ApiResponse::ok(body, Some("WhatsApp preferences updated.")))
 }
 
-pub async fn whatsapp_verify_webhook(
-    Query(q): Query<WhatsAppWebhookQuery>,
-) -> Response {
+pub async fn whatsapp_verify_webhook(Query(q): Query<WhatsAppWebhookQuery>) -> Response {
     if q.hub_mode.as_deref() == Some("subscribe") {
         if let Some(ch) = q.hub_challenge {
             return (StatusCode::OK, ch).into_response();
@@ -1299,7 +1308,10 @@ fn crc16_ccitt_emvco(payload: &str) -> String {
     format!("{crc:04X}")
 }
 
-pub(crate) fn convert_qris_static_to_dynamic_fallback(static_qris: &str, amount_minor: i64) -> Result<String, AppError> {
+pub(crate) fn convert_qris_static_to_dynamic_fallback(
+    static_qris: &str,
+    amount_minor: i64,
+) -> Result<String, AppError> {
     let q = static_qris.trim();
     if q.len() < 24 || !q.starts_with("0002") {
         return Err(AppError::validation_field(
@@ -1315,15 +1327,19 @@ pub(crate) fn convert_qris_static_to_dynamic_fallback(static_qris: &str, amount_
         let tag = std::str::from_utf8(&bytes[idx..idx + 2])
             .map_err(|_| AppError::validation_field("static_qris", "Tag QRIS tidak valid."))?
             .to_string();
-        let len_str = std::str::from_utf8(&bytes[idx + 2..idx + 4])
-            .map_err(|_| AppError::validation_field("static_qris", "Panjang TLV QRIS tidak valid."))?;
-        let len: usize = len_str
-            .parse()
-            .map_err(|_| AppError::validation_field("static_qris", "Header panjang TLV QRIS bukan angka."))?;
+        let len_str = std::str::from_utf8(&bytes[idx + 2..idx + 4]).map_err(|_| {
+            AppError::validation_field("static_qris", "Panjang TLV QRIS tidak valid.")
+        })?;
+        let len: usize = len_str.parse().map_err(|_| {
+            AppError::validation_field("static_qris", "Header panjang TLV QRIS bukan angka.")
+        })?;
         let val_start = idx + 4;
         let val_end = val_start + len;
         if val_end > bytes.len() {
-            return Err(AppError::validation_field("static_qris", "Payload QRIS terpotong."));
+            return Err(AppError::validation_field(
+                "static_qris",
+                "Payload QRIS terpotong.",
+            ));
         }
         let val = std::str::from_utf8(&bytes[val_start..val_end])
             .map_err(|_| AppError::validation_field("static_qris", "Nilai TLV QRIS bukan UTF-8."))?
@@ -1423,9 +1439,11 @@ pub async fn get_qris_settings(
 ) -> Result<Response, AppError> {
     ensure_superadmin(&auth)?;
 
-    let row = sqlx::query("SELECT value, updated_at FROM platform_settings WHERE key = 'qris_static' LIMIT 1")
-        .fetch_optional(&state.pool)
-        .await?;
+    let row = sqlx::query(
+        "SELECT value, updated_at FROM platform_settings WHERE key = 'qris_static' LIMIT 1",
+    )
+    .fetch_optional(&state.pool)
+    .await?;
 
     let (static_qris, merchant_label, updated_at) = match row {
         Some(r) => {
@@ -1433,7 +1451,10 @@ pub async fn get_qris_settings(
             let upd: DateTime<Utc> = r.try_get("updated_at")?;
             (
                 val["static_qris"].as_str().unwrap_or("").to_string(),
-                val["merchant_label"].as_str().unwrap_or("SeWaroeng Pusat").to_string(),
+                val["merchant_label"]
+                    .as_str()
+                    .unwrap_or("SeWaroeng Pusat")
+                    .to_string(),
                 Some(upd.to_rfc3339()),
             )
         }
@@ -2212,7 +2233,12 @@ pub async fn show_merchant_verification_detail(
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::not_found("Pengajuan verifikasi tidak ditemukan.", "VERIFICATION_NOT_FOUND"))?;
+    .ok_or_else(|| {
+        AppError::not_found(
+            "Pengajuan verifikasi tidak ditemukan.",
+            "VERIFICATION_NOT_FOUND",
+        )
+    })?;
 
     let tenant_id: Uuid = row.try_get("tenant_id")?;
     let nik_enc: String = row.try_get("nik_encrypted")?;
@@ -2279,7 +2305,10 @@ pub async fn review_merchant_verification(
     ensure_superadmin(&auth)?;
     let action = payload.action.trim().to_lowercase();
     if action != "approve" && action != "reject" {
-        return Err(AppError::validation_field("action", "action harus approve atau reject."));
+        return Err(AppError::validation_field(
+            "action",
+            "action harus approve atau reject.",
+        ));
     }
 
     if action == "reject"
@@ -2312,7 +2341,12 @@ pub async fn review_merchant_verification(
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or_else(|| AppError::not_found("Pengajuan verifikasi tidak ditemukan.", "VERIFICATION_NOT_FOUND"))?;
+    .ok_or_else(|| {
+        AppError::not_found(
+            "Pengajuan verifikasi tidak ditemukan.",
+            "VERIFICATION_NOT_FOUND",
+        )
+    })?;
 
     let tenant_id: Uuid = sub.try_get("tenant_id")?;
     let tenant_name: String = sub.try_get("tenant_name")?;
@@ -2331,7 +2365,10 @@ pub async fn review_merchant_verification(
                     "Payload QRIS statis tidak valid (wajib standar EMVCo).",
                 )
             })?;
-            tenant_settings.insert("merchant_qris_static".to_string(), Value::String(trimmed.to_string()));
+            tenant_settings.insert(
+                "merchant_qris_static".to_string(),
+                Value::String(trimmed.to_string()),
+            );
         }
     }
 
@@ -2372,12 +2409,11 @@ pub async fn review_merchant_verification(
 
     // Assign default Free / Trial subscription when approving a newly verified merchant
     if action == "approve" {
-        let has_sub: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM subscriptions WHERE tenant_id = $1)",
-        )
-        .bind(tenant_id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let has_sub: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM subscriptions WHERE tenant_id = $1)")
+                .bind(tenant_id)
+                .fetch_one(&mut *tx)
+                .await?;
         if !has_sub {
             if let Some(free_plan_id) = sqlx::query_scalar::<_, Uuid>(
                 "SELECT id FROM subscription_plans WHERE is_active = true ORDER BY price_minor ASC, sort_order ASC LIMIT 1",
@@ -2431,7 +2467,9 @@ pub async fn review_merchant_verification(
         format!("Verifikasi Usaha Ditolak: {tenant_name}")
     };
     let notif_msg = if action == "approve" {
-        format!("Selamat! Akun merchant {tenant_name} telah diverifikasi dan sekarang aktif digunakan.")
+        format!(
+            "Selamat! Akun merchant {tenant_name} telah diverifikasi dan sekarang aktif digunakan."
+        )
     } else {
         format!(
             "Pengajuan merchant {tenant_name} ditolak dengan alasan: {}",

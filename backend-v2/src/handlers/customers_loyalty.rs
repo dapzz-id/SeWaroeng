@@ -280,7 +280,10 @@ pub async fn create_customer(
 
     let name = payload.name.trim();
     if name.is_empty() {
-        return Err(AppError::validation_field("name", "Customer name is required."));
+        return Err(AppError::validation_field(
+            "name",
+            "Customer name is required.",
+        ));
     }
 
     let phone = payload
@@ -430,29 +433,50 @@ pub async fn update_customer(
     let phone = match payload.phone.as_deref() {
         Some(p) => {
             let norm = normalize_phone(p);
-            if norm.is_empty() { None } else { Some(norm) }
+            if norm.is_empty() {
+                None
+            } else {
+                Some(norm)
+            }
         }
-        None => existing.try_get::<Option<String>, _>("phone").ok().flatten(),
+        None => existing
+            .try_get::<Option<String>, _>("phone")
+            .ok()
+            .flatten(),
     };
     let email = match payload.email.as_deref() {
         Some(e) => {
             let t = e.trim().to_lowercase();
-            if t.is_empty() { None } else { Some(t) }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
         }
-        None => existing.try_get::<Option<String>, _>("email").ok().flatten(),
+        None => existing
+            .try_get::<Option<String>, _>("email")
+            .ok()
+            .flatten(),
     };
-    let notes = payload
-        .notes
-        .or_else(|| existing.try_get::<Option<String>, _>("notes").ok().flatten());
+    let notes = payload.notes.or_else(|| {
+        existing
+            .try_get::<Option<String>, _>("notes")
+            .ok()
+            .flatten()
+    });
     let is_active = payload
         .is_active
         .unwrap_or_else(|| existing.try_get::<bool, _>("is_active").unwrap_or(true));
-    let marketing = payload
-        .marketing_opt_in
-        .unwrap_or_else(|| existing.try_get::<bool, _>("marketing_opt_in").unwrap_or(false));
-    let wa_opt = payload
-        .whatsapp_opt_in
-        .unwrap_or_else(|| existing.try_get::<bool, _>("whatsapp_opt_in").unwrap_or(false));
+    let marketing = payload.marketing_opt_in.unwrap_or_else(|| {
+        existing
+            .try_get::<bool, _>("marketing_opt_in")
+            .unwrap_or(false)
+    });
+    let wa_opt = payload.whatsapp_opt_in.unwrap_or_else(|| {
+        existing
+            .try_get::<bool, _>("whatsapp_opt_in")
+            .unwrap_or(false)
+    });
 
     sqlx::query(
         r#"
@@ -549,12 +573,14 @@ pub async fn customer_summary(
     ctx.require_permission("customer.view")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let customer = sqlx::query("SELECT id, name, phone, email FROM customers WHERE tenant_id = $1 AND id = $2 LIMIT 1")
-        .bind(ctx.tenant_id)
-        .bind(customer_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::not_found("Customer not found.", "CUSTOMER_NOT_FOUND"))?;
+    let customer = sqlx::query(
+        "SELECT id, name, phone, email FROM customers WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+    )
+    .bind(ctx.tenant_id)
+    .bind(customer_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::not_found("Customer not found.", "CUSTOMER_NOT_FOUND"))?;
 
     let stats = sqlx::query(
         r#"
@@ -666,27 +692,42 @@ pub async fn update_program(
     let name = payload
         .name
         .unwrap_or_else(|| existing.try_get::<String, _>("name").unwrap_or_default());
-    let status = payload
-        .status
-        .unwrap_or_else(|| existing.try_get::<String, _>("status").unwrap_or_else(|_| "active".into()));
-    let points_per_currency = payload
-        .points_per_currency
-        .unwrap_or_else(|| existing.try_get::<i32, _>("points_per_currency").unwrap_or(1));
-    let earn_unit = payload
-        .earn_unit_amount_minor
-        .unwrap_or_else(|| existing.try_get::<i64, _>("earn_unit_amount_minor").unwrap_or(100000));
-    let min_earn = payload
-        .minimum_earn_amount_minor
-        .unwrap_or_else(|| existing.try_get::<i64, _>("minimum_earn_amount_minor").unwrap_or(1000000));
-    let redeem_val = payload
-        .redemption_value_minor
-        .unwrap_or_else(|| existing.try_get::<i64, _>("redemption_value_minor").unwrap_or(10000));
-    let rounding = payload
-        .rounding_policy
-        .unwrap_or_else(|| existing.try_get::<String, _>("rounding_policy").unwrap_or_else(|_| "floor".into()));
-    let exp_days = payload
-        .expiration_days
-        .or_else(|| existing.try_get::<Option<i32>, _>("expiration_days").ok().flatten());
+    let status = payload.status.unwrap_or_else(|| {
+        existing
+            .try_get::<String, _>("status")
+            .unwrap_or_else(|_| "active".into())
+    });
+    let points_per_currency = payload.points_per_currency.unwrap_or_else(|| {
+        existing
+            .try_get::<i32, _>("points_per_currency")
+            .unwrap_or(1)
+    });
+    let earn_unit = payload.earn_unit_amount_minor.unwrap_or_else(|| {
+        existing
+            .try_get::<i64, _>("earn_unit_amount_minor")
+            .unwrap_or(100000)
+    });
+    let min_earn = payload.minimum_earn_amount_minor.unwrap_or_else(|| {
+        existing
+            .try_get::<i64, _>("minimum_earn_amount_minor")
+            .unwrap_or(1000000)
+    });
+    let redeem_val = payload.redemption_value_minor.unwrap_or_else(|| {
+        existing
+            .try_get::<i64, _>("redemption_value_minor")
+            .unwrap_or(10000)
+    });
+    let rounding = payload.rounding_policy.unwrap_or_else(|| {
+        existing
+            .try_get::<String, _>("rounding_policy")
+            .unwrap_or_else(|_| "floor".into())
+    });
+    let exp_days = payload.expiration_days.or_else(|| {
+        existing
+            .try_get::<Option<i32>, _>("expiration_days")
+            .ok()
+            .flatten()
+    });
     let is_active = payload
         .is_active
         .unwrap_or_else(|| existing.try_get::<bool, _>("is_active").unwrap_or(true));
@@ -865,9 +906,11 @@ pub async fn update_tier(
     let min_points = payload
         .min_points_earned
         .unwrap_or_else(|| existing.try_get::<i64, _>("min_points_earned").unwrap_or(0));
-    let mult = payload
-        .multiplier_bps
-        .unwrap_or_else(|| existing.try_get::<i32, _>("multiplier_bps").unwrap_or(10000));
+    let mult = payload.multiplier_bps.unwrap_or_else(|| {
+        existing
+            .try_get::<i32, _>("multiplier_bps")
+            .unwrap_or(10000)
+    });
     let perks = payload
         .perks
         .or_else(|| existing.try_get::<Option<Value>, _>("perks").ok().flatten());
@@ -962,10 +1005,16 @@ pub async fn create_reward(
 
     let name = payload.name.trim();
     if name.is_empty() {
-        return Err(AppError::validation_field("name", "Reward name is required."));
+        return Err(AppError::validation_field(
+            "name",
+            "Reward name is required.",
+        ));
     }
     if payload.points_cost <= 0 {
-        return Err(AppError::validation_field("points_cost", "points_cost must be positive."));
+        return Err(AppError::validation_field(
+            "points_cost",
+            "points_cost must be positive.",
+        ));
     }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
@@ -1046,24 +1095,36 @@ pub async fn update_reward(
     let name = payload
         .name
         .unwrap_or_else(|| existing.try_get::<String, _>("name").unwrap_or_default());
-    let description = payload
-        .description
-        .or_else(|| existing.try_get::<Option<String>, _>("description").ok().flatten());
+    let description = payload.description.or_else(|| {
+        existing
+            .try_get::<Option<String>, _>("description")
+            .ok()
+            .flatten()
+    });
     let points_cost = payload
         .points_cost
         .unwrap_or_else(|| existing.try_get::<i64, _>("points_cost").unwrap_or(100));
-    let rtype = payload
-        .reward_type
-        .unwrap_or_else(|| existing.try_get::<String, _>("reward_type").unwrap_or_else(|_| "discount_fixed".into()));
-    let disc_minor = payload
-        .discount_amount_minor
-        .unwrap_or_else(|| existing.try_get::<i64, _>("discount_amount_minor").unwrap_or(0));
-    let disc_pct = payload
-        .discount_percent
-        .or_else(|| existing.try_get::<Option<i32>, _>("discount_percent").ok().flatten());
-    let min_purch = payload
-        .min_purchase_minor
-        .unwrap_or_else(|| existing.try_get::<i64, _>("min_purchase_minor").unwrap_or(0));
+    let rtype = payload.reward_type.unwrap_or_else(|| {
+        existing
+            .try_get::<String, _>("reward_type")
+            .unwrap_or_else(|_| "discount_fixed".into())
+    });
+    let disc_minor = payload.discount_amount_minor.unwrap_or_else(|| {
+        existing
+            .try_get::<i64, _>("discount_amount_minor")
+            .unwrap_or(0)
+    });
+    let disc_pct = payload.discount_percent.or_else(|| {
+        existing
+            .try_get::<Option<i32>, _>("discount_percent")
+            .ok()
+            .flatten()
+    });
+    let min_purch = payload.min_purchase_minor.unwrap_or_else(|| {
+        existing
+            .try_get::<i64, _>("min_purchase_minor")
+            .unwrap_or(0)
+    });
     let stock = payload
         .stock
         .or_else(|| existing.try_get::<Option<i32>, _>("stock").ok().flatten());
@@ -1126,7 +1187,8 @@ pub async fn show_customer_account(
     ctx.require_permission("loyalty.view")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let (account_id, _) = ensure_customer_loyalty_account(&mut tx, ctx.tenant_id, customer_id).await?;
+    let (account_id, _) =
+        ensure_customer_loyalty_account(&mut tx, ctx.tenant_id, customer_id).await?;
     let r = sqlx::query(
         r#"
         SELECT a.id, a.customer_id, a.loyalty_program_id, a.tier_id, t.name AS tier_name,
@@ -1217,11 +1279,15 @@ pub async fn adjust_customer_points(
     ctx.require_permission("loyalty.adjust")?;
 
     if payload.points == 0 {
-        return Err(AppError::validation_field("points", "Points adjustment cannot be zero."));
+        return Err(AppError::validation_field(
+            "points",
+            "Points adjustment cannot be zero.",
+        ));
     }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let (account_id, program_id) = ensure_customer_loyalty_account(&mut tx, ctx.tenant_id, customer_id).await?;
+    let (account_id, program_id) =
+        ensure_customer_loyalty_account(&mut tx, ctx.tenant_id, customer_id).await?;
     let acct = sqlx::query(
         "SELECT current_balance, lifetime_earned, lifetime_redeemed FROM customer_loyalty_accounts WHERE id = $1 FOR UPDATE",
     )
@@ -1241,8 +1307,16 @@ pub async fn adjust_customer_points(
         ));
     }
 
-    let new_earned = if payload.points > 0 { life_earned + payload.points } else { life_earned };
-    let new_redeemed = if payload.points < 0 { life_redeemed + (-payload.points) } else { life_redeemed };
+    let new_earned = if payload.points > 0 {
+        life_earned + payload.points
+    } else {
+        life_earned
+    };
+    let new_redeemed = if payload.points < 0 {
+        life_redeemed + (-payload.points)
+    } else {
+        life_redeemed
+    };
 
     sqlx::query(
         "UPDATE customer_loyalty_accounts SET current_balance = $2, lifetime_earned = $3, lifetime_redeemed = $4, updated_at = NOW() WHERE id = $1",
@@ -1301,7 +1375,8 @@ pub async fn redeem_reward(
     ctx.require_permission("loyalty.redeem")?;
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let (account_id, program_id) = ensure_customer_loyalty_account(&mut tx, ctx.tenant_id, customer_id).await?;
+    let (account_id, program_id) =
+        ensure_customer_loyalty_account(&mut tx, ctx.tenant_id, customer_id).await?;
     let reward = sqlx::query(
         r#"
         SELECT id, name, points_cost, discount_amount_minor, discount_percent,
@@ -1318,18 +1393,26 @@ pub async fn redeem_reward(
     .ok_or_else(|| AppError::not_found("Reward not found.", "LOYALTY_REWARD_NOT_FOUND"))?;
 
     if !reward.try_get::<bool, _>("is_active")? {
-        return Err(AppError::bad_request("Reward is inactive.", "REWARD_INACTIVE"));
+        return Err(AppError::bad_request(
+            "Reward is inactive.",
+            "REWARD_INACTIVE",
+        ));
     }
 
     let stock: Option<i32> = reward.try_get("stock")?;
     if let Some(s) = stock {
         if s <= 0 {
-            return Err(AppError::bad_request("Reward is out of stock.", "REWARD_OUT_OF_STOCK"));
+            return Err(AppError::bad_request(
+                "Reward is out of stock.",
+                "REWARD_OUT_OF_STOCK",
+            ));
         }
-        sqlx::query("UPDATE loyalty_rewards SET stock = stock - 1, updated_at = NOW() WHERE id = $1")
-            .bind(payload.reward_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE loyalty_rewards SET stock = stock - 1, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(payload.reward_id)
+        .execute(&mut *tx)
+        .await?;
     }
 
     let points_cost: i64 = reward.try_get("points_cost")?;
@@ -1343,7 +1426,10 @@ pub async fn redeem_reward(
     let cur_bal: i64 = acct.try_get("current_balance")?;
     let life_redeemed: i64 = acct.try_get("lifetime_redeemed")?;
     if cur_bal < points_cost {
-        return Err(AppError::bad_request("Insufficient loyalty points.", "INSUFFICIENT_POINTS"));
+        return Err(AppError::bad_request(
+            "Insufficient loyalty points.",
+            "INSUFFICIENT_POINTS",
+        ));
     }
 
     let new_bal = cur_bal - points_cost;
@@ -1521,10 +1607,16 @@ pub async fn validate_voucher(
     let subtotal = payload.subtotal_minor.unwrap_or(min_purch);
 
     if status != "active" {
-        return Err(AppError::bad_request("Voucher is no longer active.", "VOUCHER_INACTIVE"));
+        return Err(AppError::bad_request(
+            "Voucher is no longer active.",
+            "VOUCHER_INACTIVE",
+        ));
     }
     if expires_at < Utc::now() {
-        return Err(AppError::bad_request("Voucher has expired.", "VOUCHER_EXPIRED"));
+        return Err(AppError::bad_request(
+            "Voucher has expired.",
+            "VOUCHER_EXPIRED",
+        ));
     }
     if let Some(cid) = payload.customer_id {
         if cid != customer_id {

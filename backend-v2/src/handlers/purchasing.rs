@@ -350,7 +350,10 @@ pub async fn create_order(
     ctx.require_permission("purchasing.create")?;
 
     if payload.items.is_empty() {
-        return Err(AppError::validation_field("items", "At least one item is required."));
+        return Err(AppError::validation_field(
+            "items",
+            "At least one item is required.",
+        ));
     }
 
     let id = Uuid::now_v7();
@@ -525,7 +528,15 @@ pub async fn submit_order(
     auth: AuthUserContext,
     Path(order_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    transition_order_status(state, headers, auth, order_id, "purchasing.submit", "submitted").await
+    transition_order_status(
+        state,
+        headers,
+        auth,
+        order_id,
+        "purchasing.submit",
+        "submitted",
+    )
+    .await
 }
 
 pub async fn approve_order(
@@ -534,7 +545,15 @@ pub async fn approve_order(
     auth: AuthUserContext,
     Path(order_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    transition_order_status(state, headers, auth, order_id, "purchasing.approve", "approved").await
+    transition_order_status(
+        state,
+        headers,
+        auth,
+        order_id,
+        "purchasing.approve",
+        "approved",
+    )
+    .await
 }
 
 pub async fn cancel_order(
@@ -543,7 +562,15 @@ pub async fn cancel_order(
     auth: AuthUserContext,
     Path(order_id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    transition_order_status(state, headers, auth, order_id, "purchasing.cancel", "cancelled").await
+    transition_order_status(
+        state,
+        headers,
+        auth,
+        order_id,
+        "purchasing.cancel",
+        "cancelled",
+    )
+    .await
 }
 
 pub async fn list_receipts(
@@ -736,7 +763,10 @@ pub async fn post_receipt(
 
     let status: String = r.try_get("status")?;
     if status != "draft" {
-        return Err(AppError::bad_request("Receipt already processed.", "INVALID_STATUS"));
+        return Err(AppError::bad_request(
+            "Receipt already processed.",
+            "INVALID_STATUS",
+        ));
     }
     let po_id: Uuid = r.try_get("purchase_order_id")?;
     let dest_loc: Uuid = r.try_get("destination_location_id")?;
@@ -846,5 +876,8 @@ pub async fn cancel_receipt(
         .await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(json!({ "id": receipt_id, "status": "cancelled" }), Some("Receipt cancelled.")))
+    Ok(ApiResponse::ok(
+        json!({ "id": receipt_id, "status": "cancelled" }),
+        Some("Receipt cancelled."),
+    ))
 }

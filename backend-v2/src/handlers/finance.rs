@@ -74,13 +74,12 @@ async fn post_expense_journal(
     } else {
         "1100"
     };
-    let cash_account_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1",
-    )
-    .bind(tenant_id)
-    .bind(credit_code)
-    .fetch_one(&mut **tx)
-    .await?;
+    let cash_account_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1")
+            .bind(tenant_id)
+            .bind(credit_code)
+            .fetch_one(&mut **tx)
+            .await?;
 
     let je_id = Uuid::now_v7();
     let je_num = format!("JE-EXP-{}", &je_id.to_string()[..8].to_uppercase());
@@ -239,7 +238,10 @@ pub async fn create_expense(
     }
     let category = payload.category.trim();
     if category.is_empty() {
-        return Err(AppError::validation_field("category", "Category is required."));
+        return Err(AppError::validation_field(
+            "category",
+            "Category is required.",
+        ));
     }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
@@ -296,10 +298,7 @@ pub async fn create_expense(
     .await?;
 
     if auto_post {
-        let desc = payload
-            .description
-            .as_deref()
-            .unwrap_or(category);
+        let desc = payload.description.as_deref().unwrap_or(category);
         post_expense_journal(
             &mut tx,
             ctx.tenant_id,
@@ -323,7 +322,9 @@ pub async fn create_expense(
         "Expense",
         Some(id),
         None,
-        Some(json!({ "category": category, "amount_minor": payload.amount_minor, "status": status })),
+        Some(
+            json!({ "category": category, "amount_minor": payload.amount_minor, "status": status }),
+        ),
         auth.request_id.as_deref(),
         auth.client_ip.as_deref(),
         auth.user_agent.as_deref(),
@@ -491,14 +492,17 @@ pub async fn reverse_expense(
     let account_id: Uuid = r.try_get("account_id")?;
     let amount: i64 = r.try_get("amount_minor")?;
     let method: String = r.try_get("payment_method")?;
-    let credit_code = if method.eq_ignore_ascii_case("cash") { "1000" } else { "1100" };
-    let cash_account_id: Uuid = sqlx::query_scalar(
-        "SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1",
-    )
-    .bind(ctx.tenant_id)
-    .bind(credit_code)
-    .fetch_one(&mut *tx)
-    .await?;
+    let credit_code = if method.eq_ignore_ascii_case("cash") {
+        "1000"
+    } else {
+        "1100"
+    };
+    let cash_account_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM accounts WHERE tenant_id = $1 AND code = $2 LIMIT 1")
+            .bind(ctx.tenant_id)
+            .bind(credit_code)
+            .fetch_one(&mut *tx)
+            .await?;
 
     let je_id = Uuid::now_v7();
     let je_num = format!("JE-REV-{}", &je_id.to_string()[..8].to_uppercase());
@@ -662,7 +666,10 @@ async fn compute_pnl_data(
     .await?;
     let mut categories = serde_json::Map::new();
     for cr in cat_rows {
-        if let (Ok(cat), Ok(tot)) = (cr.try_get::<String, _>("category"), cr.try_get::<i64, _>("total_minor")) {
+        if let (Ok(cat), Ok(tot)) = (
+            cr.try_get::<String, _>("category"),
+            cr.try_get::<i64, _>("total_minor"),
+        ) {
             categories.insert(cat, json!(tot));
         }
     }
@@ -838,7 +845,11 @@ pub async fn balance_sheet(
         let acct_type: String = r.try_get("type")?;
         let debit: i64 = r.try_get("total_debit")?;
         let credit: i64 = r.try_get("total_credit")?;
-        let bal = if acct_type == "asset" { debit - credit } else { credit - debit };
+        let bal = if acct_type == "asset" {
+            debit - credit
+        } else {
+            credit - debit
+        };
         match acct_type.as_str() {
             "asset" => {
                 total_assets += bal;
@@ -994,11 +1005,13 @@ pub async fn account_ledger(
     ensure_default_accounts(&mut tx, ctx.tenant_id).await?;
 
     let acct_row = if let Some(aid) = query.account_id {
-        sqlx::query("SELECT id, code, name, type FROM accounts WHERE tenant_id = $1 AND id = $2 LIMIT 1")
-            .bind(ctx.tenant_id)
-            .bind(aid)
-            .fetch_optional(&mut *tx)
-            .await?
+        sqlx::query(
+            "SELECT id, code, name, type FROM accounts WHERE tenant_id = $1 AND id = $2 LIMIT 1",
+        )
+        .bind(ctx.tenant_id)
+        .bind(aid)
+        .fetch_optional(&mut *tx)
+        .await?
     } else {
         sqlx::query("SELECT id, code, name, type FROM accounts WHERE tenant_id = $1 ORDER BY code ASC LIMIT 1")
             .bind(ctx.tenant_id)
@@ -1065,9 +1078,12 @@ pub async fn account_ledger(
 
     let (acct_code, acct_name, acct_type) = match acct_row {
         Some(ar) => (
-            ar.try_get::<String, _>("code").unwrap_or_else(|_| "1000".into()),
-            ar.try_get::<String, _>("name").unwrap_or_else(|_| "Kas Tunai".into()),
-            ar.try_get::<String, _>("type").unwrap_or_else(|_| "asset".into()),
+            ar.try_get::<String, _>("code")
+                .unwrap_or_else(|_| "1000".into()),
+            ar.try_get::<String, _>("name")
+                .unwrap_or_else(|_| "Kas Tunai".into()),
+            ar.try_get::<String, _>("type")
+                .unwrap_or_else(|_| "asset".into()),
         ),
         None => ("1000".into(), "Kas Tunai".into(), "asset".into()),
     };
@@ -1342,13 +1358,28 @@ pub async fn export_report_named(
     tx.commit().await?;
 
     let rows = vec![
-        vec!["Gross Sales (minor)".into(), pnl["gross_sales_minor"].to_string()],
+        vec![
+            "Gross Sales (minor)".into(),
+            pnl["gross_sales_minor"].to_string(),
+        ],
         vec!["Refunds (minor)".into(), pnl["refunds_minor"].to_string()],
-        vec!["Net Sales (minor)".into(), pnl["net_sales_minor"].to_string()],
+        vec![
+            "Net Sales (minor)".into(),
+            pnl["net_sales_minor"].to_string(),
+        ],
         vec!["COGS (minor)".into(), pnl["cogs_minor"].to_string()],
-        vec!["Gross Profit (minor)".into(), pnl["gross_profit_minor"].to_string()],
-        vec!["Operating Expenses (minor)".into(), pnl["operating_expenses_minor"].to_string()],
-        vec!["Net Profit (minor)".into(), pnl["net_profit_minor"].to_string()],
+        vec![
+            "Gross Profit (minor)".into(),
+            pnl["gross_profit_minor"].to_string(),
+        ],
+        vec![
+            "Operating Expenses (minor)".into(),
+            pnl["operating_expenses_minor"].to_string(),
+        ],
+        vec![
+            "Net Profit (minor)".into(),
+            pnl["net_profit_minor"].to_string(),
+        ],
     ];
 
     Ok(export_response(

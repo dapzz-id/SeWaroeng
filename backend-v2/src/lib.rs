@@ -94,7 +94,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/logout", post(handlers::auth::logout))
         .route("/auth/me", get(handlers::auth::auth_me))
         .route("/auth/sessions", get(handlers::auth::sessions))
-        .route("/auth/sessions/{id}", delete(handlers::auth::revoke_session))
+        .route(
+            "/auth/sessions/{id}",
+            delete(handlers::auth::revoke_session),
+        )
         .route("/me", get(handlers::auth::me_with_memberships))
         // Public QR Table Ordering API
         .route(
@@ -167,7 +170,10 @@ pub fn build_router(state: AppState) -> Router {
             post(handlers::shifts::close_shift),
         )
         // Tenant context & verification routes
-        .route("/tenant/context", get(handlers::tenants::tenant_context_info))
+        .route(
+            "/tenant/context",
+            get(handlers::tenants::tenant_context_info),
+        )
         .route(
             "/tenant/test-records",
             get(handlers::tenants::list_test_records).post(handlers::tenants::create_test_record),
@@ -696,7 +702,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         // Dashboard & AI Copilot
         .route("/dashboard", get(handlers::dashboard_ai::dashboard_index))
-        .route("/ai/copilot", post(handlers::dashboard_ai::ai_copilot_query))
+        .route(
+            "/ai/copilot",
+            post(handlers::dashboard_ai::ai_copilot_query),
+        )
         // Tables, Bookings, Orders & Table Sessions
         .route(
             "/tables/floor-plan",
@@ -754,7 +763,10 @@ pub fn build_router(state: AppState) -> Router {
             "/orders/convert-to-sale",
             post(handlers::tables_orders::convert_order_to_sale),
         )
-        .route("/orders/{order_id}", get(handlers::tables_orders::show_order))
+        .route(
+            "/orders/{order_id}",
+            get(handlers::tables_orders::show_order),
+        )
         .route(
             "/orders/{order_id}/complete-pickup",
             post(handlers::tables_orders::complete_pickup_order),
@@ -964,10 +976,7 @@ pub fn build_router(state: AppState) -> Router {
                 .post(handlers::platform::whatsapp_update_preferences)
                 .put(handlers::platform::whatsapp_update_preferences),
         )
-        .route(
-            "/whatsapp/query",
-            post(handlers::platform::whatsapp_query),
-        )
+        .route("/whatsapp/query", post(handlers::platform::whatsapp_query))
         .route(
             "/whatsapp/daily-summary",
             post(handlers::platform::whatsapp_record_outbound),
@@ -1009,7 +1018,10 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .route("/", get(handlers::health::root_status))
-        .route("/order/{token}", get(handlers::tables_orders::public_order_html_page))
+        .route(
+            "/order/{token}",
+            get(handlers::tables_orders::public_order_html_page),
+        )
         .nest("/api/v1", api_v1)
         .fallback(not_found_handler)
         .layer(middleware::from_fn(security::security_headers_middleware))
@@ -1040,6 +1052,7 @@ mod tests {
             email_api_key: None,
             email_from: "SeWaroeng <noreply@sewaroeng.id>".to_string(),
             pii_encryption_key: "test-uupdp-key-for-router-build-only".to_string(),
+            public_order_qris_enabled: false,
         };
         let state = AppState::new(pool, config);
         let _router = build_router(state);

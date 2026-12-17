@@ -46,7 +46,8 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
   void initState() {
     super.initState();
     widget.orderService.addListener(_onServiceChanged);
-    _selectedOutletId = widget.tenantService.activeOutlet?.id ??
+    _selectedOutletId =
+        widget.tenantService.activeOutlet?.id ??
         (widget.tenantService.outlets.isNotEmpty
             ? widget.tenantService.outlets.first.id
             : null);
@@ -155,24 +156,30 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     final outlets = widget.tenantService.outlets;
     final orders = widget.orderService.orders;
     final activeCount = orders
-        .where((o) =>
-            o.status == 'submitted' ||
-            o.status == 'accepted' ||
-            o.status == 'preparing' ||
-            o.status == 'ready')
+        .where(
+          (o) =>
+              o.status == 'submitted' ||
+              o.status == 'accepted' ||
+              o.status == 'preparing' ||
+              o.status == 'ready',
+        )
         .length;
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
       appBar: AppBar(
-        automaticallyImplyLeading: AppWorkspaceShellScope.maybeOf(context) == null,
+        automaticallyImplyLeading:
+            AppWorkspaceShellScope.maybeOf(context) == null,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('Kitchen & Order Board (KDS)'),
             Text(
               '$activeCount pesanan aktif perlu diproses',
-              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.textSecondary,
+              ),
             ),
           ],
         ),
@@ -258,62 +265,64 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
             child: widget.orderService.isLoading && orders.isEmpty
                 ? const Center(child: CircularProgressIndicator())
                 : widget.orderService.errorMessage != null && orders.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.orderService.errorMessage!,
-                              style: const TextStyle(color: AppColors.rose),
-                            ),
-                            const SizedBox(height: 12),
-                            ElevatedButton(
-                              onPressed: _loadOrders,
-                              child: const Text('Coba Lagi'),
-                            ),
-                          ],
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          widget.orderService.errorMessage!,
+                          style: const TextStyle(color: AppColors.rose),
                         ),
-                      )
-                    : orders.isEmpty
-                        ? const Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.kitchen,
-                                    size: 54, color: AppColors.textMuted),
-                                SizedBox(height: 10),
-                                Text(
-                                  'Belum ada pesanan masuk pada antrean ini.',
-                                  style: TextStyle(color: AppColors.textSecondary),
-                                ),
-                              ],
-                            ),
-                          )
-                        : LayoutBuilder(
-                            builder: (context, constraints) {
-                              if (constraints.maxWidth >= 760) {
-                                return GridView.builder(
-                                  padding: const EdgeInsets.all(16),
-                                  gridDelegate:
-                                      const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 420,
-                                    mainAxisSpacing: 14,
-                                    crossAxisSpacing: 14,
-                                    mainAxisExtent: 340,
-                                  ),
-                                  itemCount: orders.length,
-                                  itemBuilder: (_, i) => _buildTicketCard(orders[i]),
-                                );
-                              }
-                              return ListView.separated(
-                                padding: const EdgeInsets.all(16),
-                                itemCount: orders.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 12),
-                                itemBuilder: (_, i) => _buildTicketCard(orders[i]),
-                              );
-                            },
-                          ),
+                        const SizedBox(height: 12),
+                        ElevatedButton(
+                          onPressed: _loadOrders,
+                          child: const Text('Coba Lagi'),
+                        ),
+                      ],
+                    ),
+                  )
+                : orders.isEmpty
+                ? const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.kitchen,
+                          size: 54,
+                          color: AppColors.textMuted,
+                        ),
+                        SizedBox(height: 10),
+                        Text(
+                          'Belum ada pesanan masuk pada antrean ini.',
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  )
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      if (constraints.maxWidth >= 760) {
+                        return GridView.builder(
+                          padding: const EdgeInsets.all(16),
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 420,
+                                mainAxisSpacing: 14,
+                                crossAxisSpacing: 14,
+                                mainAxisExtent: 340,
+                              ),
+                          itemCount: orders.length,
+                          itemBuilder: (_, i) => _buildTicketCard(orders[i]),
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: orders.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (_, i) => _buildTicketCard(orders[i]),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -357,7 +366,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                       const SizedBox(height: 2),
                       Text(
                         '${order.tableName != null ? 'Meja ${order.tableName}' : 'Takeaway / Non-Meja'}'
-                        ' • ${order.isQrisOrder ? 'QRIS' : 'COD'}'
+                        ' • ${order.isQrisOrder ? (order.isPaymentSettled ? 'QRIS • Terverifikasi' : 'QRIS • Belum Terverifikasi') : 'COD'}'
                         '${order.pickupCode != null ? ' • ${order.pickupCode}' : ''}',
                         style: const TextStyle(
                           fontSize: 12,
@@ -465,7 +474,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
               children: [
                 const Text(
                   'Estimasi Bill',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
                 Text(
                   AppFormatters.rupiah(order.totalMinor),
@@ -487,7 +499,8 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
 
   Widget _buildOrderActions(OrderModel order) {
     final busy = widget.orderService.isLoading;
-    final canConvert = order.status == 'accepted' ||
+    final canConvert =
+        order.status == 'accepted' ||
         order.status == 'preparing' ||
         order.status == 'ready' ||
         order.status == 'served';
@@ -551,17 +564,22 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
             icon: const Icon(Icons.point_of_sale, size: 17),
             label: const Text('Proses ke Kasir'),
           ),
-        if (order.pickupCode != null &&
+        if ((order.pickupCode != null ||
+                (order.isQrisUnverified && order.orderNumber.isNotEmpty)) &&
             order.status != 'completed' &&
             order.status != 'cancelled')
           OutlinedButton.icon(
             onPressed: busy
                 ? null
-                : () => _showPickupScannerDialog(initialCode: order.pickupCode),
+                : () => _showPickupScannerDialog(
+                    initialCode: order.pickupCode ?? order.orderNumber,
+                  ),
             icon: const Icon(Icons.qr_code_scanner, size: 16),
             label: const Text('Proses Ambil'),
           ),
-        if (order.saleId != null && order.saleId!.isNotEmpty)
+        if (!order.isQrisUnverified &&
+            order.saleId != null &&
+            order.saleId!.isNotEmpty)
           OutlinedButton.icon(
             onPressed: () => _openReceiptScreen(order.saleId!),
             icon: const Icon(Icons.receipt_long, size: 16),
@@ -577,7 +595,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
       MaterialPageRoute(
         builder: (_) => ReceiptScreen(
           saleId: saleId,
-          receiptService: ReceiptService(apiClient: widget.orderService.apiClient),
+          receiptService: ReceiptService(
+            apiClient: widget.orderService.apiClient,
+          ),
         ),
       ),
     );
@@ -595,7 +615,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
     Future<void> performLookup(StateSetter setModalState) async {
       final raw = codeCtrl.text.trim();
       if (raw.isEmpty) {
-        setModalState(() => dialogError = 'Masukkan atau scan kode QR pengambilan.');
+        setModalState(
+          () => dialogError = 'Masukkan atau scan kode QR pengambilan.',
+        );
         return;
       }
       setModalState(() {
@@ -663,8 +685,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                         ),
                         const SizedBox(width: 8),
                         ElevatedButton(
-                          onPressed:
-                              searching ? null : () => performLookup(setModalState),
+                          onPressed: searching
+                              ? null
+                              : () => performLookup(setModalState),
                           child: Text(searching ? '...' : 'Cari'),
                         ),
                       ],
@@ -679,7 +702,10 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                         ),
                         child: Text(
                           dialogError!,
-                          style: const TextStyle(color: AppColors.rose, fontSize: 12.5),
+                          style: const TextStyle(
+                            color: AppColors.rose,
+                            fontSize: 12.5,
+                          ),
                         ),
                       ),
                     ],
@@ -708,13 +734,17 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                             const SizedBox(height: 4),
                             Text('Order: ${completedResult!.orderNumber}'),
                             if (completedResult!.receiptNumber != null)
-                              Text('No. Struk: ${completedResult!.receiptNumber}'),
+                              Text(
+                                'No. Struk: ${completedResult!.receiptNumber}',
+                              ),
                             if (completedResult!.queueNumber != null)
                               Text('Antrean: ${completedResult!.queueNumber}'),
                             Text(
                               'Total: ${AppFormatters.rupiah(completedResult!.totalMinor)} '
                               '(${completedResult!.paymentMethod.toUpperCase()})',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ],
                         ),
@@ -746,13 +776,13 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                 AppStatusBadge(
                                   label: scannedOrder!.isQrisOrder
                                       ? (scannedOrder!.isPaymentSettled
-                                          ? 'QRIS • SUDAH DIBAYAR'
-                                          : 'QRIS • BELUM KONFIRMASI')
+                                            ? 'QRIS • TERVERIFIKASI'
+                                            : 'QRIS • BELUM TERVERIFIKASI')
                                       : 'COD • BAYAR DI TEMPAT',
                                   color: scannedOrder!.isQrisOrder
                                       ? (scannedOrder!.isPaymentSettled
-                                          ? AppColors.emerald
-                                          : AppColors.amber)
+                                            ? AppColors.emerald
+                                            : AppColors.amber)
                                       : AppColors.skyDark,
                                 ),
                               ],
@@ -765,15 +795,20 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
                                 child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
                                       child: Text(
                                         '${qty}x ${item.productName}${item.variantName != null ? ' (${item.variantName})' : ''}',
-                                        style: const TextStyle(fontWeight: FontWeight.w600),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
                                     ),
-                                    Text(AppFormatters.rupiah(item.subtotalMinor)),
+                                    Text(
+                                      AppFormatters.rupiah(item.subtotalMinor),
+                                    ),
                                   ],
                                 ),
                               );
@@ -787,7 +822,9 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                   style: TextStyle(fontWeight: FontWeight.w700),
                                 ),
                                 Text(
-                                  AppFormatters.rupiah(scannedOrder!.totalMinor),
+                                  AppFormatters.rupiah(
+                                    scannedOrder!.totalMinor,
+                                  ),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w900,
                                     fontSize: 16,
@@ -808,11 +845,39 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                                 ),
                               ),
                             ],
-                            if (scannedOrder!.isQrisOrder &&
+                            if (scannedOrder!.isQrisUnverified) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                key: const Key(
+                                  'qris_unverified_warning_banner',
+                                ),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: AppColors.amber.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: AppColors.amber.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  scannedOrder!.verificationMessage ??
+                                      'Pembayaran perlu diperiksa oleh merchant. Jangan bayar ulang.',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.textPrimary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ] else if (scannedOrder!.isQrisOrder &&
                                 scannedOrder!.status != 'completed') ...[
                               const SizedBox(height: 10),
                               const Text(
-                                'Pesanan menggunakan QRIS Toko. Tidak perlu tombol pembayaran tambahan — langsung konfirmasi pengakhiran setelah barang diserahkan.',
+                                'Pembayaran QRIS telah terverifikasi secara resmi. Silakan serahkan pesanan lalu konfirmasi pengakhiran.',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: AppColors.textSecondary,
@@ -843,6 +908,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                   label: const Text('Cetak Struk'),
                 )
               else if (scannedOrder != null &&
+                  !scannedOrder!.isQrisUnverified &&
                   scannedOrder!.status == 'completed' &&
                   scannedOrder!.saleId != null)
                 ElevatedButton.icon(
@@ -869,17 +935,21 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                             final confirmed = await showDialog<bool>(
                               context: ctx,
                               builder: (confirmCtx) => AlertDialog(
-                                title: const Text('Konfirmasi Pengakhiran Pesanan'),
+                                title: const Text(
+                                  'Konfirmasi Pengakhiran Pesanan',
+                                ),
                                 content: Text(
                                   'Pesanan ${scannedOrder!.orderNumber} sudah dibayar via QRIS. Akhiri pesanan & catat ke laporan usaha?',
                                 ),
                                 actions: [
                                   TextButton(
-                                    onPressed: () => Navigator.pop(confirmCtx, false),
+                                    onPressed: () =>
+                                        Navigator.pop(confirmCtx, false),
                                     child: const Text('Batal'),
                                   ),
                                   ElevatedButton(
-                                    onPressed: () => Navigator.pop(confirmCtx, true),
+                                    onPressed: () =>
+                                        Navigator.pop(confirmCtx, true),
                                     child: const Text('Ya, Akhiri Pesanan'),
                                   ),
                                 ],
@@ -890,16 +960,18 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                               submitting = true;
                               dialogError = null;
                             });
-                            final res = await widget.orderService.completePickupOrder(
-                              scannedOrder!.id,
-                              outletId: _selectedOutletId,
-                            );
+                            final res = await widget.orderService
+                                .completePickupOrder(
+                                  scannedOrder!.id,
+                                  outletId: _selectedOutletId,
+                                );
                             if (!mounted) return;
                             setModalState(() {
                               submitting = false;
                               completedResult = res;
                               if (res == null) {
-                                dialogError = widget.orderService.errorMessage ??
+                                dialogError =
+                                    widget.orderService.errorMessage ??
                                     'Gagal mengakhiri pesanan.';
                               }
                             });
@@ -923,17 +995,19 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
                               submitting = true;
                               dialogError = null;
                             });
-                            final res = await widget.orderService.completePickupOrder(
-                              scannedOrder!.id,
-                              cashReceivedMinor: cashIn,
-                              outletId: _selectedOutletId,
-                            );
+                            final res = await widget.orderService
+                                .completePickupOrder(
+                                  scannedOrder!.id,
+                                  cashReceivedMinor: cashIn,
+                                  outletId: _selectedOutletId,
+                                );
                             if (!mounted) return;
                             setModalState(() {
                               submitting = false;
                               completedResult = res;
                               if (res == null) {
-                                dialogError = widget.orderService.errorMessage ??
+                                dialogError =
+                                    widget.orderService.errorMessage ??
                                     'Gagal menyelesaikan pembayaran COD.';
                               }
                             });

@@ -1,5 +1,7 @@
 use crate::{
-    db::{begin_tenant_tx, ensure_default_accounts, resolve_membership_permissions, write_audit_log},
+    db::{
+        begin_tenant_tx, ensure_default_accounts, resolve_membership_permissions, write_audit_log,
+    },
     error::AppError,
     handlers::platform::convert_qris_static_to_dynamic_fallback,
     middleware_auth::{AuthUserContext, TenantContext},
@@ -70,7 +72,12 @@ pub fn default_modules_for_business_type(business_type: &str) -> Value {
     let is_dining_floor = matches!(business_type, "cafe_restaurant" | "fnb");
     let is_retail_or_material = matches!(
         business_type,
-        "minimarket" | "toko_kelontong" | "toko_bangunan" | "distributor" | "retail" | "pedagang_umkm"
+        "minimarket"
+            | "toko_kelontong"
+            | "toko_bangunan"
+            | "distributor"
+            | "retail"
+            | "pedagang_umkm"
     );
     let is_kitchen_production = is_culinary || business_type == "production";
 
@@ -351,7 +358,11 @@ pub async fn create_tenant(
         }
         let mut validated_photos = Vec::with_capacity(raw_photos.len());
         for photo in raw_photos {
-            validated_photos.push(validate_image_data_url(&photo, "location_photos", 2_400_000)?);
+            validated_photos.push(validate_image_data_url(
+                &photo,
+                "location_photos",
+                2_400_000,
+            )?);
         }
 
         let qris_img = match payload
@@ -360,7 +371,11 @@ pub async fn create_tenant(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(img) => Some(validate_image_data_url(img, "qris_static_image", 2_400_000)?),
+            Some(img) => Some(validate_image_data_url(
+                img,
+                "qris_static_image",
+                2_400_000,
+            )?),
             None => None,
         };
 
@@ -403,7 +418,10 @@ pub async fn create_tenant(
                     "Payload QRIS statis toko tidak valid (wajib standar EMVCo).",
                 )
             })?;
-            initial_settings_map.insert("merchant_qris_static".to_string(), Value::String(trimmed.to_string()));
+            initial_settings_map.insert(
+                "merchant_qris_static".to_string(),
+                Value::String(trimmed.to_string()),
+            );
         }
     }
     let initial_settings = Value::Object(initial_settings_map);
@@ -413,7 +431,12 @@ pub async fn create_tenant(
     let slug = format!("{base_slug}-{unique_suffix}");
     let code = format!(
         "{}-{}",
-        base_slug.to_uppercase().replace('-', "").chars().take(6).collect::<String>(),
+        base_slug
+            .to_uppercase()
+            .replace('-', "")
+            .chars()
+            .take(6)
+            .collect::<String>(),
         unique_suffix.to_uppercase()
     );
 
@@ -439,21 +462,30 @@ pub async fn create_tenant(
         .unwrap_or("OUT-01")
         .to_string();
 
-    let owner_role_id: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE slug = 'owner' LIMIT 1")
-        .fetch_optional(&state.pool)
-        .await?
-        .ok_or_else(|| AppError::Internal("Owner role missing from database.".to_string()))?;
+    let owner_role_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM roles WHERE slug = 'owner' LIMIT 1")
+            .fetch_optional(&state.pool)
+            .await?
+            .ok_or_else(|| AppError::Internal("Owner role missing from database.".to_string()))?;
 
     let mut tx = begin_tenant_tx(&state.pool, tenant_id).await?;
 
-    let addr_opt = kyc_data
-        .as_ref()
-        .map(|k| k.5.clone())
-        .or_else(|| payload.full_address.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
-    let desc_opt = kyc_data
-        .as_ref()
-        .map(|k| k.6.clone())
-        .or_else(|| payload.description.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string));
+    let addr_opt = kyc_data.as_ref().map(|k| k.5.clone()).or_else(|| {
+        payload
+            .full_address
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
+    let desc_opt = kyc_data.as_ref().map(|k| k.6.clone()).or_else(|| {
+        payload
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    });
 
     sqlx::query(
         r#"
@@ -880,9 +912,11 @@ pub async fn update_tenant(
             .unwrap_or_else(|| slugify(&new_name))
     };
 
-    let new_btype = payload
-        .business_type
-        .unwrap_or_else(|| current.try_get::<String, _>("business_type").unwrap_or_else(|_| "fnb".to_string()));
+    let new_btype = payload.business_type.unwrap_or_else(|| {
+        current
+            .try_get::<String, _>("business_type")
+            .unwrap_or_else(|_| "fnb".to_string())
+    });
     let new_phone = payload
         .phone
         .map(|p| normalize_phone(&p))
@@ -890,40 +924,66 @@ pub async fn update_tenant(
     let new_email = payload
         .email
         .or_else(|| current.try_get::<Option<String>, _>("email").ok().flatten());
-    let new_desc = payload
-        .description
-        .or_else(|| current.try_get::<Option<String>, _>("description").ok().flatten());
-    let new_addr = payload
-        .address_line
-        .or_else(|| current.try_get::<Option<String>, _>("address_line").ok().flatten());
+    let new_desc = payload.description.or_else(|| {
+        current
+            .try_get::<Option<String>, _>("description")
+            .ok()
+            .flatten()
+    });
+    let new_addr = payload.address_line.or_else(|| {
+        current
+            .try_get::<Option<String>, _>("address_line")
+            .ok()
+            .flatten()
+    });
     let new_city = payload
         .city
         .or_else(|| current.try_get::<Option<String>, _>("city").ok().flatten());
-    let new_prov = payload
-        .province
-        .or_else(|| current.try_get::<Option<String>, _>("province").ok().flatten());
-    let new_postal = payload
-        .postal_code
-        .or_else(|| current.try_get::<Option<String>, _>("postal_code").ok().flatten());
+    let new_prov = payload.province.or_else(|| {
+        current
+            .try_get::<Option<String>, _>("province")
+            .ok()
+            .flatten()
+    });
+    let new_postal = payload.postal_code.or_else(|| {
+        current
+            .try_get::<Option<String>, _>("postal_code")
+            .ok()
+            .flatten()
+    });
     let new_country = payload
         .country_code
-        .or_else(|| current.try_get::<Option<String>, _>("country_code").ok().flatten())
+        .or_else(|| {
+            current
+                .try_get::<Option<String>, _>("country_code")
+                .ok()
+                .flatten()
+        })
         .unwrap_or_else(|| "ID".to_string());
     let new_lat = payload
         .latitude
         .or_else(|| current.try_get::<Option<f64>, _>("latitude").ok().flatten());
-    let new_lng = payload
-        .longitude
-        .or_else(|| current.try_get::<Option<f64>, _>("longitude").ok().flatten());
-    let new_currency = payload
-        .currency
-        .unwrap_or_else(|| current.try_get::<String, _>("currency").unwrap_or_else(|_| "IDR".to_string()));
-    let new_tz = payload
-        .timezone
-        .unwrap_or_else(|| current.try_get::<String, _>("timezone").unwrap_or_else(|_| "Asia/Jakarta".to_string()));
-    let new_status = payload
-        .status
-        .unwrap_or_else(|| current.try_get::<String, _>("status").unwrap_or_else(|_| "active".to_string()));
+    let new_lng = payload.longitude.or_else(|| {
+        current
+            .try_get::<Option<f64>, _>("longitude")
+            .ok()
+            .flatten()
+    });
+    let new_currency = payload.currency.unwrap_or_else(|| {
+        current
+            .try_get::<String, _>("currency")
+            .unwrap_or_else(|_| "IDR".to_string())
+    });
+    let new_tz = payload.timezone.unwrap_or_else(|| {
+        current
+            .try_get::<String, _>("timezone")
+            .unwrap_or_else(|_| "Asia/Jakarta".to_string())
+    });
+    let new_status = payload.status.unwrap_or_else(|| {
+        current
+            .try_get::<String, _>("status")
+            .unwrap_or_else(|_| "active".to_string())
+    });
     let new_is_active = new_status == "active";
 
     // Merge incoming settings & enabled_modules cleanly with existing settings JSONB
@@ -946,7 +1006,8 @@ pub async fn update_tenant(
                             existing_mods.insert(mk, mv);
                         }
                     }
-                    merged_settings.insert("enabled_modules".to_string(), Value::Object(existing_mods));
+                    merged_settings
+                        .insert("enabled_modules".to_string(), Value::Object(existing_mods));
                 }
             } else if k == "merchant_qris_static" {
                 if let Some(raw_qris) = v.as_str() {
@@ -1257,13 +1318,20 @@ pub async fn update_outlet(
     let name = payload
         .name
         .unwrap_or_else(|| current.try_get::<String, _>("name").unwrap_or_default());
-    let status = payload
-        .status
-        .unwrap_or_else(|| current.try_get::<String, _>("status").unwrap_or_else(|_| "active".to_string()));
+    let status = payload.status.unwrap_or_else(|| {
+        current
+            .try_get::<String, _>("status")
+            .unwrap_or_else(|_| "active".to_string())
+    });
     let is_active = status == "active";
     let settings = payload
         .settings
-        .or_else(|| current.try_get::<Option<Value>, _>("settings").ok().flatten())
+        .or_else(|| {
+            current
+                .try_get::<Option<Value>, _>("settings")
+                .ok()
+                .flatten()
+        })
         .unwrap_or_else(|| json!({}));
 
     sqlx::query(
@@ -1338,12 +1406,13 @@ pub async fn verify_outlet_access(
         ));
     }
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
-    let name: String = sqlx::query_scalar("SELECT name FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1")
-        .bind(ctx.tenant_id)
-        .bind(outlet_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
+    let name: String =
+        sqlx::query_scalar("SELECT name FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1")
+            .bind(ctx.tenant_id)
+            .bind(outlet_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
     tx.commit().await?;
 
     Ok(ApiResponse::ok(
@@ -1378,7 +1447,10 @@ pub async fn pos_sell_action(
 ) -> Result<Response, AppError> {
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("pos.sell")?;
-    Ok(ApiResponse::ok(json!([]), Some("POS sell action executed.")))
+    Ok(ApiResponse::ok(
+        json!([]),
+        Some("POS sell action executed."),
+    ))
 }
 
 pub async fn finance_action(

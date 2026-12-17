@@ -355,12 +355,11 @@ async fn dispatch_email_job(
             template = %template_key,
             "Email notification logged in email_outbox (configure EMAIL_WEBHOOK_URL for live SMTP/API delivery)"
         );
-        let _ = sqlx::query(
-            "UPDATE email_outbox SET status = 'logged', sent_at = NOW() WHERE id = $1",
-        )
-        .bind(outbox_id)
-        .execute(pool)
-        .await;
+        let _ =
+            sqlx::query("UPDATE email_outbox SET status = 'logged', sent_at = NOW() WHERE id = $1")
+                .bind(outbox_id)
+                .execute(pool)
+                .await;
         Ok(())
     }
 }
@@ -504,7 +503,9 @@ async fn execute_job(
                 pool,
                 tid,
                 &format!("Laporan Pembayaran Masuk {pay_ref}"),
-                &format!("Transaksi {pay_ref} senilai Rp{amount} ({method}) telah berhasil dibukukan."),
+                &format!(
+                    "Transaksi {pay_ref} senilai Rp{amount} ({method}) telah berhasil dibukukan."
+                ),
                 "payment_settled",
             )
             .await?;
@@ -648,8 +649,16 @@ async fn execute_job(
             let mut tx = begin_tenant_tx(pool, tid)
                 .await
                 .map_err(|e| format!("{e:?}"))?;
-            insert_app_notification_tx(&mut tx, tid, "subscription_upgrade_status", &title, &msg, sev, payload)
-                .await?;
+            insert_app_notification_tx(
+                &mut tx,
+                tid,
+                "subscription_upgrade_status",
+                &title,
+                &msg,
+                sev,
+                payload,
+            )
+            .await?;
             tx.commit().await.map_err(|e| e.to_string())?;
 
             enqueue_owner_email_jobs(pool, tid, &title, &msg, "upgrade_verified").await?;

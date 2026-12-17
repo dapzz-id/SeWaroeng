@@ -254,7 +254,10 @@ pub async fn create_category(
 
     let name = payload.name.trim();
     if name.is_empty() {
-        return Err(AppError::validation_field("name", "Category name is required."));
+        return Err(AppError::validation_field(
+            "name",
+            "Category name is required.",
+        ));
     }
 
     let id = Uuid::now_v7();
@@ -654,7 +657,10 @@ pub async fn create_product(
 
     let name = payload.name.trim();
     if name.is_empty() {
-        return Err(AppError::validation_field("name", "Product name is required."));
+        return Err(AppError::validation_field(
+            "name",
+            "Product name is required.",
+        ));
     }
 
     let product_id = Uuid::now_v7();
@@ -809,7 +815,10 @@ pub async fn create_product(
     let formatted = load_formatted_product(&mut tx, ctx.tenant_id, product_id, None).await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::created(formatted, Some("Product created successfully.")))
+    Ok(ApiResponse::created(
+        formatted,
+        Some("Product created successfully."),
+    ))
 }
 
 pub async fn show_product(
@@ -890,7 +899,10 @@ pub async fn update_product(
     let formatted = load_formatted_product(&mut tx, ctx.tenant_id, product_id, None).await?;
     tx.commit().await?;
 
-    Ok(ApiResponse::ok(formatted, Some("Product updated successfully.")))
+    Ok(ApiResponse::ok(
+        formatted,
+        Some("Product updated successfully."),
+    ))
 }
 
 pub async fn set_product_availability(
@@ -1191,7 +1203,10 @@ pub async fn create_price(
     ctx.require_permission("catalog.price.update")?;
 
     if payload.amount < 0 {
-        return Err(AppError::validation_field("amount", "Price amount must be >= 0."));
+        return Err(AppError::validation_field(
+            "amount",
+            "Price amount must be >= 0.",
+        ));
     }
 
     let id = Uuid::now_v7();

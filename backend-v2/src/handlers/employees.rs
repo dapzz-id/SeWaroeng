@@ -416,15 +416,17 @@ pub async fn update_division(
     .await?;
 
     if updated.rows_affected() == 0 {
-        return Err(AppError::not_found("Divisi tidak ditemukan.", "DIVISION_NOT_FOUND"));
+        return Err(AppError::not_found(
+            "Divisi tidak ditemukan.",
+            "DIVISION_NOT_FOUND",
+        ));
     }
 
-    let member_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM membership_divisions WHERE division_id = $1",
-    )
-    .bind(division_id)
-    .fetch_one(&state.pool)
-    .await?;
+    let member_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM membership_divisions WHERE division_id = $1")
+            .bind(division_id)
+            .fetch_one(&state.pool)
+            .await?;
 
     Ok(ApiResponse::ok(
         json!({
@@ -454,7 +456,10 @@ pub async fn delete_division(
         .await?;
 
     if deleted.rows_affected() == 0 {
-        return Err(AppError::not_found("Divisi tidak ditemukan.", "DIVISION_NOT_FOUND"));
+        return Err(AppError::not_found(
+            "Divisi tidak ditemukan.",
+            "DIVISION_NOT_FOUND",
+        ));
     }
 
     Ok(ApiResponse::ok(json!([]), Some("Divisi berhasil dihapus.")))
@@ -511,7 +516,12 @@ async fn fetch_outlet_name_map(
 
     Ok(rows
         .into_iter()
-        .filter_map(|r| Some((r.try_get::<Uuid, _>("id").ok()?, r.try_get::<String, _>("name").ok()?)))
+        .filter_map(|r| {
+            Some((
+                r.try_get::<Uuid, _>("id").ok()?,
+                r.try_get::<String, _>("name").ok()?,
+            ))
+        })
         .collect())
 }
 
@@ -908,12 +918,16 @@ pub async fn update_employee(
         }
     }
 
-    let status = payload
-        .status
-        .unwrap_or_else(|| existing.try_get("status").unwrap_or_else(|_| "active".to_string()));
-    let outlet_access = payload
-        .outlet_access
-        .unwrap_or_else(|| existing.try_get("outlet_access").unwrap_or_else(|_| "all".to_string()));
+    let status = payload.status.unwrap_or_else(|| {
+        existing
+            .try_get("status")
+            .unwrap_or_else(|_| "active".to_string())
+    });
+    let outlet_access = payload.outlet_access.unwrap_or_else(|| {
+        existing
+            .try_get("outlet_access")
+            .unwrap_or_else(|_| "all".to_string())
+    });
     let assigned_ids = payload
         .assigned_outlet_ids
         .map(|v| json!(v))
@@ -1055,5 +1069,8 @@ pub async fn delete_employee(
     .await?;
 
     tx.commit().await?;
-    Ok(ApiResponse::ok(json!([]), Some("Karyawan berhasil dihapus.")))
+    Ok(ApiResponse::ok(
+        json!([]),
+        Some("Karyawan berhasil dihapus."),
+    ))
 }

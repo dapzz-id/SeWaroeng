@@ -153,7 +153,10 @@ pub async fn list_shifts(
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("shift.view")?;
     if !ctx.can_access_outlet(outlet_id) {
-        return Err(AppError::forbidden("Outlet access denied.", "OUTLET_ACCESS_DENIED"));
+        return Err(AppError::forbidden(
+            "Outlet access denied.",
+            "OUTLET_ACCESS_DENIED",
+        ));
     }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
@@ -187,7 +190,10 @@ pub async fn open_shift(
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("shift.open")?;
     if !ctx.can_access_outlet(outlet_id) {
-        return Err(AppError::forbidden("Outlet access denied.", "OUTLET_ACCESS_DENIED"));
+        return Err(AppError::forbidden(
+            "Outlet access denied.",
+            "OUTLET_ACCESS_DENIED",
+        ));
     }
     if payload.opening_cash_minor < 0 {
         return Err(AppError::validation_field(
@@ -255,7 +261,8 @@ pub async fn open_shift(
     .bind(shift_id)
     .fetch_one(&mut *tx)
     .await?;
-    let (summary, movs) = compute_shift_summary(&mut tx, ctx.tenant_id, shift_id, payload.opening_cash_minor).await?;
+    let (summary, movs) =
+        compute_shift_summary(&mut tx, ctx.tenant_id, shift_id, payload.opening_cash_minor).await?;
     tx.commit().await?;
 
     Ok(ApiResponse::created(
@@ -276,7 +283,10 @@ pub async fn current_shift(
     let ctx = TenantContext::from_headers(&headers, &state, auth.user_id).await?;
     ctx.require_permission("shift.view")?;
     if !ctx.can_access_outlet(outlet_id) {
-        return Err(AppError::forbidden("Outlet access denied.", "OUTLET_ACCESS_DENIED"));
+        return Err(AppError::forbidden(
+            "Outlet access denied.",
+            "OUTLET_ACCESS_DENIED",
+        ));
     }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
@@ -366,7 +376,10 @@ async fn record_drawer_movement(
     ctx.require_permission(perm)?;
 
     if payload.amount_minor <= 0 {
-        return Err(AppError::validation_field("amount_minor", "Amount must be > 0."));
+        return Err(AppError::validation_field(
+            "amount_minor",
+            "Amount must be > 0.",
+        ));
     }
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
@@ -378,7 +391,10 @@ async fn record_drawer_movement(
         .ok_or_else(|| AppError::not_found("Shift not found.", "SHIFT_NOT_FOUND"))?;
 
     if s.try_get::<String, _>("status")? != "open" {
-        return Err(AppError::bad_request("Shift is already closed.", "SHIFT_CLOSED"));
+        return Err(AppError::bad_request(
+            "Shift is already closed.",
+            "SHIFT_CLOSED",
+        ));
     }
     let outlet_id: Uuid = s.try_get("outlet_id")?;
 
@@ -413,7 +429,10 @@ pub async fn cash_in(
     Path(shift_id): Path<Uuid>,
     Json(payload): Json<CashMovementRequest>,
 ) -> Result<Response, AppError> {
-    record_drawer_movement(state, headers, auth, shift_id, "cash.in", "cash_in", "in", payload).await
+    record_drawer_movement(
+        state, headers, auth, shift_id, "cash.in", "cash_in", "in", payload,
+    )
+    .await
 }
 
 pub async fn cash_out(
@@ -423,7 +442,10 @@ pub async fn cash_out(
     Path(shift_id): Path<Uuid>,
     Json(payload): Json<CashMovementRequest>,
 ) -> Result<Response, AppError> {
-    record_drawer_movement(state, headers, auth, shift_id, "cash.out", "cash_out", "out", payload).await
+    record_drawer_movement(
+        state, headers, auth, shift_id, "cash.out", "cash_out", "out", payload,
+    )
+    .await
 }
 
 pub async fn cash_adjust(
@@ -433,7 +455,17 @@ pub async fn cash_adjust(
     Path(shift_id): Path<Uuid>,
     Json(payload): Json<CashMovementRequest>,
 ) -> Result<Response, AppError> {
-    record_drawer_movement(state, headers, auth, shift_id, "cash.adjust", "adjustment", "in", payload).await
+    record_drawer_movement(
+        state,
+        headers,
+        auth,
+        shift_id,
+        "cash.adjust",
+        "adjustment",
+        "in",
+        payload,
+    )
+    .await
 }
 
 pub async fn close_shift(
@@ -464,7 +496,10 @@ pub async fn close_shift(
     .ok_or_else(|| AppError::not_found("Shift not found.", "SHIFT_NOT_FOUND"))?;
 
     if s.try_get::<String, _>("status")? != "open" {
-        return Err(AppError::bad_request("Shift is already closed.", "SHIFT_CLOSED"));
+        return Err(AppError::bad_request(
+            "Shift is already closed.",
+            "SHIFT_CLOSED",
+        ));
     }
 
     let opening: i64 = s.try_get("opening_cash_minor")?;
