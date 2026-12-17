@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/tenant/outlet_model.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 
 class OutletManagementScreen extends StatefulWidget {
@@ -22,6 +23,64 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
         widget.tenantService.fetchOutlets(tenantId);
       }
     });
+  }
+
+  static const List<String> _weekdayKeys = [
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+    'sunday',
+  ];
+
+  static const Map<String, String> _weekdayLabels = {
+    'monday': 'Senin',
+    'tuesday': 'Selasa',
+    'wednesday': 'Rabu',
+    'thursday': 'Kamis',
+    'friday': 'Jumat',
+    'saturday': 'Sabtu',
+    'sunday': 'Minggu',
+  };
+
+  Widget _buildTodayHoursRow(Map<String, dynamic>? operatingHours) {
+    final dayKey = _weekdayKeys[(DateTime.now().weekday - 1).clamp(0, 6)];
+    final dayLabel = _weekdayLabels[dayKey] ?? 'Hari Ini';
+    final dayData = operatingHours?[dayKey];
+    String summaryText = 'Jam Buka ($dayLabel): Belum diatur (klik Edit)';
+    Color summaryColor = AppColors.textSecondary;
+
+    if (dayData is Map) {
+      final isClosed = dayData['closed'] == true;
+      if (isClosed) {
+        summaryText = 'Jam Buka ($dayLabel): Tutup / Libur';
+        summaryColor = AppColors.rose;
+      } else {
+        final open = dayData['open']?.toString() ?? '08:00';
+        final close = dayData['close']?.toString() ?? '22:00';
+        summaryText = 'Jam Buka ($dayLabel): $open - $close';
+        summaryColor = AppColors.emerald;
+      }
+    }
+
+    return Row(
+      children: [
+        Icon(Icons.schedule_rounded, color: summaryColor, size: 18),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            summaryText,
+            style: TextStyle(
+              color: summaryColor,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   void _openOutletForm([OutletModel? outlet]) {
@@ -132,9 +191,7 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
             final activeOutlet = widget.tenantService.activeOutlet;
 
             if (isLoading && outlets.isEmpty) {
-              return const Center(
-                child: CircularProgressIndicator(color: AppColors.emerald),
-              );
+              return const AppSkeletonList(itemCount: 3);
             }
 
             return RefreshIndicator(
@@ -237,8 +294,9 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                     ...outlets.map((outlet) {
                       final isCurrentActive = activeOutlet?.id == outlet.id;
 
-                      return Container(
-                        key: Key('outlet_card_${outlet.id}'),
+                      return AppFadeSlideIn(
+                        child: Container(
+                          key: Key('outlet_card_${outlet.id}'),
                         margin: const EdgeInsets.only(bottom: 14),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
@@ -389,6 +447,9 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                                 ),
                               ],
 
+                              const SizedBox(height: 6),
+                              _buildTodayHoursRow(outlet.operatingHours),
+
                               const SizedBox(height: 14),
                               const Divider(color: AppColors.border, height: 1),
                               const SizedBox(height: 10),
@@ -469,6 +530,7 @@ class _OutletManagementScreenState extends State<OutletManagementScreen> {
                             ],
                           ),
                         ),
+                      ),
                       );
                     }),
                 ],
@@ -672,6 +734,60 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
         setState(() => _isSubmitting = false);
       }
     }
+  }
+
+  TimeOfDay _parseTimeOfDay(String raw, TimeOfDay fallback) {
+    final parts = raw.split(':');
+    if (parts.length != 2) return fallback;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return fallback;
+    }
+    return TimeOfDay(hour: h, minute: m);
+  }
+
+  String _formatTimeOfDay(TimeOfDay t) {
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
+  Future<void> _pickOperatingTime(String dayKey, String field) async {
+    final dayData = _schedule[dayKey];
+    if (dayData == null) return;
+    final fallback = field == 'open'
+        ? const TimeOfDay(hour: 8, minute: 0)
+        : const TimeOfDay(hour: 22, minute: 0);
+    final initial = _parseTimeOfDay(dayData[field]?.toString() ?? '', fallback);
+
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      dayData[field] = _formatTimeOfDay(picked);
+    });
+  }
+
+  void _applyMondayHoursToAllOpenDays() {
+    final monday = _schedule['monday'];
+    if (monday == null) return;
+    final open = monday['open']?.toString() ?? '08:00';
+    final close = monday['close']?.toString() ?? '22:00';
+    setState(() {
+      for (final entry in _schedule.entries) {
+        if (entry.value['closed'] != true) {
+          entry.value['open'] = open;
+          entry.value['close'] = close;
+        }
+      }
+    });
   }
 
   @override
@@ -900,15 +1016,29 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                 ),
                 const SizedBox(height: 22),
 
-                const Text(
-                  'Jam Operasional Mingguan',
-                  style: TextStyle(
-                    color: AppColors.emerald,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Jam Operasional Mingguan',
+                      style: TextStyle(
+                        color: AppColors.emerald,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: const Key('outlet_hours_apply_all_button'),
+                      onPressed: _applyMondayHoursToAllOpenDays,
+                      icon: const Icon(Icons.copy_all_rounded, size: 16),
+                      label: const Text(
+                        'Samakan Senin',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -937,7 +1067,7 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                         child: Row(
                           children: [
                             SizedBox(
-                              width: 72,
+                              width: 68,
                               child: Text(
                                 dayLabels[dayKey] ?? dayKey,
                                 style: const TextStyle(
@@ -965,13 +1095,72 @@ class _OutletFormSheetState extends State<_OutletFormSheet> {
                             ),
                             const Spacer(),
                             if (!isClosed)
-                              Text(
-                                '${dayData['open']} - ${dayData['close']}',
-                                style: const TextStyle(
-                                  color: AppColors.emerald,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  OutlinedButton(
+                                    key: Key('outlet_open_time_$dayKey'),
+                                    onPressed: () =>
+                                        _pickOperatingTime(dayKey, 'open'),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      side: const BorderSide(
+                                        color: AppColors.emerald,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      dayData['open']?.toString() ?? '08:00',
+                                      style: const TextStyle(
+                                        color: AppColors.emerald,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    child: Text(
+                                      '-',
+                                      style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    key: Key('outlet_close_time_$dayKey'),
+                                    onPressed: () =>
+                                        _pickOperatingTime(dayKey, 'close'),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      side: const BorderSide(
+                                        color: AppColors.emerald,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      dayData['close']?.toString() ?? '22:00',
+                                      style: const TextStyle(
+                                        color: AppColors.emerald,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               )
                             else
                               const Text(

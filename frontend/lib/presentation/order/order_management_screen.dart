@@ -4,6 +4,7 @@ import '../../core/order/order_models.dart';
 import '../../core/order/order_service.dart';
 import '../../core/receipt/receipt_service.dart';
 import '../../core/tenant/tenant_service.dart';
+import '../../core/theme/app_motion.dart';
 import '../../core/theme/app_theme.dart';
 import '../common/app_workspace_shell.dart';
 import '../pos/receipt_screen.dart';
@@ -263,7 +264,7 @@ class _OrderManagementScreenState extends State<OrderManagementScreen> {
           ),
           Expanded(
             child: widget.orderService.isLoading && orders.isEmpty
-                ? const Center(child: CircularProgressIndicator())
+                ? const AppSkeletonList(itemCount: 4)
                 : widget.orderService.errorMessage != null && orders.isEmpty
                 ? Center(
                     child: Column(

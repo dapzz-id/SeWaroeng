@@ -3,6 +3,7 @@ import '../../core/auth/auth_service.dart';
 import '../../core/notification/notification_service.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/routing/app_routes.dart';
+import '../../core/storage/sidebar_scroll_storage.dart';
 import '../../core/tenant/outlet_model.dart';
 import '../../core/tenant/tenant_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -66,13 +67,55 @@ class AppWorkspaceShell extends StatefulWidget {
 
 class _AppWorkspaceShellState extends State<AppWorkspaceShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  late final ScrollController _desktopSidebarScrollController;
+  late final ScrollController _drawerSidebarScrollController;
 
   @override
   void initState() {
     super.initState();
+    final savedOffset = SidebarScrollStorage.readOffset();
+    _desktopSidebarScrollController = ScrollController(
+      initialScrollOffset: savedOffset,
+    )..addListener(_onDesktopSidebarScroll);
+    _drawerSidebarScrollController = ScrollController(
+      initialScrollOffset: savedOffset,
+    )..addListener(_onDrawerSidebarScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       widget.notificationService.fetchUnreadCount();
+      _clampSidebarOffset(_desktopSidebarScrollController);
+      _clampSidebarOffset(_drawerSidebarScrollController);
     });
+  }
+
+  void _onDesktopSidebarScroll() {
+    if (_desktopSidebarScrollController.hasClients) {
+      SidebarScrollStorage.saveOffset(_desktopSidebarScrollController.offset);
+    }
+  }
+
+  void _onDrawerSidebarScroll() {
+    if (_drawerSidebarScrollController.hasClients) {
+      SidebarScrollStorage.saveOffset(_drawerSidebarScrollController.offset);
+    }
+  }
+
+  void _clampSidebarOffset(ScrollController controller) {
+    if (!controller.hasClients) return;
+    final maxExtent = controller.position.maxScrollExtent;
+    if (controller.offset > maxExtent) {
+      controller.jumpTo(maxExtent);
+    }
+  }
+
+  @override
+  void dispose() {
+    _desktopSidebarScrollController
+      ..removeListener(_onDesktopSidebarScroll)
+      ..dispose();
+    _drawerSidebarScrollController
+      ..removeListener(_onDrawerSidebarScroll)
+      ..dispose();
+    super.dispose();
   }
 
   void _goToRoute(String routeName, {Object? arguments, bool closeDrawer = false}) {
@@ -759,6 +802,7 @@ class _AppWorkspaceShellState extends State<AppWorkspaceShell> {
                   OutlinedButton(
                     key: const Key('dashboard_logout_button'),
                     onPressed: () async {
+                      SidebarScrollStorage.clearOffset();
                       await widget.tenantService.clearContext();
                       await widget.authService.logout();
                     },
@@ -780,6 +824,7 @@ class _AppWorkspaceShellState extends State<AppWorkspaceShell> {
                     ),
                     tooltip: 'Keluar',
                     onPressed: () async {
+                      SidebarScrollStorage.clearOffset();
                       await widget.tenantService.clearContext();
                       await widget.authService.logout();
                     },
@@ -845,6 +890,9 @@ class _AppWorkspaceShellState extends State<AppWorkspaceShell> {
       children: [
         Expanded(
           child: ListView(
+            controller: isDrawer
+                ? _drawerSidebarScrollController
+                : _desktopSidebarScrollController,
             padding: const EdgeInsets.all(12),
             children: [
               Container(

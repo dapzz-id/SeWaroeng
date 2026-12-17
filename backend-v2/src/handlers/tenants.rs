@@ -134,7 +134,11 @@ pub struct CreateOutletRequest {
     pub city: Option<String>,
     pub province: Option<String>,
     pub postal_code: Option<String>,
+    #[serde(alias = "phone")]
     pub phone_number: Option<String>,
+    pub timezone: Option<String>,
+    pub operating_hours: Option<Value>,
+    pub settings: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -145,8 +149,11 @@ pub struct UpdateOutletRequest {
     pub city: Option<String>,
     pub province: Option<String>,
     pub postal_code: Option<String>,
+    #[serde(alias = "phone")]
     pub phone_number: Option<String>,
     pub status: Option<String>,
+    pub timezone: Option<String>,
+    pub operating_hours: Option<Value>,
     pub settings: Option<Value>,
 }
 
@@ -802,6 +809,7 @@ pub async fn show_tenant(
                 "longitude": o.try_get::<Option<f64>, _>("longitude").ok().flatten(),
                 "timezone": o.try_get::<Option<String>, _>("timezone").ok().flatten(),
                 "operating_hours": o.try_get::<Option<Value>, _>("operating_hours").ok().flatten(),
+                "settings": o.try_get::<Option<Value>, _>("settings").ok().flatten().unwrap_or_else(|| json!({})),
             })
         })
         .collect();
@@ -1125,7 +1133,7 @@ pub async fn list_outlets(
     let rows = sqlx::query(
         r#"
         SELECT id, tenant_id, name, code, address, address_line, city, province,
-               postal_code, phone_number, status, is_active, timezone, settings
+               postal_code, phone_number, status, is_active, timezone, operating_hours, settings
         FROM outlets
         WHERE tenant_id = $1
         ORDER BY created_at ASC
@@ -1158,6 +1166,7 @@ pub async fn list_outlets(
                 "status": r.try_get::<String, _>("status").ok(),
                 "is_active": r.try_get::<bool, _>("is_active").ok(),
                 "timezone": r.try_get::<Option<String>, _>("timezone").ok().flatten(),
+                "operating_hours": r.try_get::<Option<Value>, _>("operating_hours").ok().flatten(),
                 "settings": r.try_get::<Option<Value>, _>("settings").ok().flatten().unwrap_or_else(|| json!({})),
             })
         })
@@ -1192,6 +1201,15 @@ pub async fn create_outlet(
         .map(str::to_string)
         .unwrap_or_else(|| format!("OUT-{}", &outlet_id.to_string()[..6].to_uppercase()));
     let phone = payload.phone_number.map(|p| normalize_phone(&p));
+    let timezone = payload
+        .timezone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Asia/Jakarta")
+        .to_string();
+    let operating_hours = payload.operating_hours.unwrap_or_else(|| json!({}));
+    let settings = payload.settings.unwrap_or_else(|| json!({}));
 
     let mut tx = begin_tenant_tx(&state.pool, ctx.tenant_id).await?;
 
@@ -1199,9 +1217,10 @@ pub async fn create_outlet(
         r#"
         INSERT INTO outlets (
             id, tenant_id, name, code, address, address_line, city, province,
-            postal_code, phone_number, status, is_active, timezone, created_at, updated_at
+            postal_code, phone_number, status, is_active, timezone, operating_hours, settings,
+            created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', true, 'Asia/Jakarta', NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', true, $11, $12, $13, NOW(), NOW())
         "#,
     )
     .bind(outlet_id)
@@ -1214,6 +1233,9 @@ pub async fn create_outlet(
     .bind(&payload.province)
     .bind(&payload.postal_code)
     .bind(&phone)
+    .bind(&timezone)
+    .bind(&operating_hours)
+    .bind(&settings)
     .execute(&mut *tx)
     .await?;
 
@@ -1225,8 +1247,17 @@ pub async fn create_outlet(
             "tenant_id": ctx.tenant_id,
             "name": name,
             "code": code,
+            "address": payload.address,
+            "address_line": payload.address_line,
+            "city": payload.city,
+            "province": payload.province,
+            "postal_code": payload.postal_code,
+            "phone_number": phone,
             "status": "active",
             "is_active": true,
+            "timezone": timezone,
+            "operating_hours": operating_hours,
+            "settings": settings,
         }),
         Some("Outlet created successfully."),
         StatusCode::CREATED,
@@ -1251,7 +1282,7 @@ pub async fn show_outlet(
     let r = sqlx::query(
         r#"
         SELECT id, tenant_id, name, code, address, address_line, city, province,
-               postal_code, phone_number, status, is_active, timezone, settings
+               postal_code, phone_number, status, is_active, timezone, operating_hours, settings
         FROM outlets
         WHERE tenant_id = $1 AND id = $2
         LIMIT 1
@@ -1279,6 +1310,7 @@ pub async fn show_outlet(
             "status": r.try_get::<String, _>("status")?,
             "is_active": r.try_get::<bool, _>("is_active")?,
             "timezone": r.try_get::<Option<String>, _>("timezone")?,
+            "operating_hours": r.try_get::<Option<Value>, _>("operating_hours")?,
             "settings": r.try_get::<Option<Value>, _>("settings")?.unwrap_or_else(|| json!({})),
         }),
         None,
@@ -1304,8 +1336,8 @@ pub async fn update_outlet(
 
     let current = sqlx::query(
         r#"
-        SELECT name, address, address_line, city, province, postal_code,
-               phone_number, status, is_active, settings
+        SELECT code, name, address, address_line, city, province, postal_code,
+               phone_number, status, is_active, timezone, operating_hours, settings
         FROM outlets WHERE tenant_id = $1 AND id = $2 LIMIT 1
         "#,
     )
@@ -1315,6 +1347,7 @@ pub async fn update_outlet(
     .await?
     .ok_or_else(|| AppError::not_found("Outlet not found.", "OUTLET_NOT_FOUND"))?;
 
+    let code = current.try_get::<String, _>("code").unwrap_or_default();
     let name = payload
         .name
         .unwrap_or_else(|| current.try_get::<String, _>("name").unwrap_or_default());
@@ -1324,6 +1357,24 @@ pub async fn update_outlet(
             .unwrap_or_else(|_| "active".to_string())
     });
     let is_active = status == "active";
+    let timezone = payload
+        .timezone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            current
+                .try_get::<Option<String>, _>("timezone")
+                .ok()
+                .flatten()
+        });
+    let operating_hours = payload.operating_hours.or_else(|| {
+        current
+            .try_get::<Option<Value>, _>("operating_hours")
+            .ok()
+            .flatten()
+    });
     let settings = payload
         .settings
         .or_else(|| {
@@ -1340,8 +1391,9 @@ pub async fn update_outlet(
             name = $1, address = COALESCE($2, address), address_line = COALESCE($3, address_line),
             city = COALESCE($4, city), province = COALESCE($5, province),
             postal_code = COALESCE($6, postal_code), phone_number = COALESCE($7, phone_number),
-            status = $8, is_active = $9, settings = $10, updated_at = NOW()
-        WHERE tenant_id = $11 AND id = $12
+            status = $8, is_active = $9, timezone = $10, operating_hours = $11,
+            settings = $12, updated_at = NOW()
+        WHERE tenant_id = $13 AND id = $14
         "#,
     )
     .bind(&name)
@@ -1353,6 +1405,8 @@ pub async fn update_outlet(
     .bind(payload.phone_number.map(|p| normalize_phone(&p)))
     .bind(&status)
     .bind(is_active)
+    .bind(&timezone)
+    .bind(&operating_hours)
     .bind(&settings)
     .bind(ctx.tenant_id)
     .bind(outlet_id)
@@ -1365,9 +1419,12 @@ pub async fn update_outlet(
         json!({
             "id": outlet_id,
             "tenant_id": ctx.tenant_id,
+            "code": code,
             "name": name,
             "status": status,
             "is_active": is_active,
+            "timezone": timezone,
+            "operating_hours": operating_hours,
             "settings": settings,
         }),
         Some("Outlet updated successfully."),

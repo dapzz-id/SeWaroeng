@@ -434,6 +434,7 @@ class AppInteractiveCard extends StatefulWidget {
 
 class _AppInteractiveCardState extends State<AppInteractiveCard> {
   bool _isHovered = false;
+  bool _isPressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -444,11 +445,21 @@ class _AppInteractiveCardState extends State<AppInteractiveCard> {
 
     return MouseRegion(
       onEnter: enabled ? (_) => setState(() => _isHovered = true) : null,
-      onExit: enabled ? (_) => setState(() => _isHovered = false) : null,
+      onExit: enabled
+          ? (_) => setState(() {
+                _isHovered = false;
+                _isPressed = false;
+              })
+          : null,
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(
+          0,
+          _isPressed && enabled ? 0.5 : (_isHovered && enabled ? -1.5 : 0.0),
+          0,
+        ),
         decoration: BoxDecoration(
           color: _isHovered && enabled
               ? AppColors.surfaceHover
@@ -458,7 +469,9 @@ class _AppInteractiveCardState extends State<AppInteractiveCard> {
             color: effectiveBorderColor,
             width: widget.borderWidth,
           ),
-          boxShadow: widget.boxShadow,
+          boxShadow: _isHovered && enabled
+              ? AppCardShadows.hover
+              : widget.boxShadow,
         ),
         child: Material(
           color: Colors.transparent,
@@ -466,8 +479,11 @@ class _AppInteractiveCardState extends State<AppInteractiveCard> {
             key: widget.interactionKey,
             borderRadius: widget.borderRadius,
             onTap: widget.onTap,
+            onHighlightChanged: enabled
+                ? (v) => setState(() => _isPressed = v)
+                : null,
             hoverColor: Colors.transparent,
-            splashColor: AppColors.primary.withValues(alpha: 0.05),
+            splashColor: AppColors.primary.withValues(alpha: 0.06),
             highlightColor: AppColors.primary.withValues(alpha: 0.03),
             child: Padding(
               padding: widget.padding,
@@ -475,6 +491,188 @@ class _AppInteractiveCardState extends State<AppInteractiveCard> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Animated shimmer placeholder box for skeleton loading states.
+class AppShimmerBox extends StatefulWidget {
+  final double? width;
+  final double height;
+  final BorderRadius borderRadius;
+
+  const AppShimmerBox({
+    super.key,
+    this.width,
+    required this.height,
+    this.borderRadius = const BorderRadius.all(Radius.circular(8)),
+  });
+
+  @override
+  State<AppShimmerBox> createState() => _AppShimmerBoxState();
+}
+
+class _AppShimmerBoxState extends State<AppShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1350),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduceMotion) {
+      return Container(
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: AppColors.border.withValues(alpha: 0.55),
+          borderRadius: widget.borderRadius,
+        ),
+      );
+    }
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = _controller.value * 2 - 1;
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: BoxDecoration(
+            borderRadius: widget.borderRadius,
+            gradient: LinearGradient(
+              begin: Alignment(t - 1, -0.2),
+              end: Alignment(t + 1, 0.2),
+              colors: const [
+                Color(0xFFEEF2F6),
+                Color(0xFFF8FAFC),
+                Color(0xFFEEF2F6),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Reusable skeleton card mimicking a standard list/entity card.
+class AppSkeletonCard extends StatelessWidget {
+  final double height;
+
+  const AppSkeletonCard({super.key, this.height = 112});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const AppShimmerBox(
+                width: 40,
+                height: 40,
+                borderRadius: BorderRadius.all(Radius.circular(20)),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AppShimmerBox(width: 180, height: 14),
+                    SizedBox(height: 8),
+                    AppShimmerBox(width: 120, height: 11),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              AppShimmerBox(
+                width: 68,
+                height: 24,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ],
+          ),
+          if (height >= 100) ...[
+            const SizedBox(height: 14),
+            const AppShimmerBox(width: double.infinity, height: 11),
+            const SizedBox(height: 8),
+            const AppShimmerBox(width: 220, height: 11),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Vertical list of skeleton cards for initial loading states.
+class AppSkeletonList extends StatelessWidget {
+  final int itemCount;
+  final EdgeInsetsGeometry padding;
+
+  const AppSkeletonList({
+    super.key,
+    this.itemCount = 4,
+    this.padding = const EdgeInsets.all(16),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      padding: padding,
+      itemCount: itemCount,
+      itemBuilder: (context, index) => const AppSkeletonCard(),
+    );
+  }
+}
+
+/// Structured skeleton for the main dashboard KPI & summary cards.
+class AppDashboardSkeleton extends StatelessWidget {
+  const AppDashboardSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: const [
+              Expanded(child: AppShimmerBox(height: 92, borderRadius: BorderRadius.all(Radius.circular(14)))),
+              SizedBox(width: 12),
+              Expanded(child: AppShimmerBox(height: 92, borderRadius: BorderRadius.all(Radius.circular(14)))),
+              SizedBox(width: 12),
+              Expanded(child: AppShimmerBox(height: 92, borderRadius: BorderRadius.all(Radius.circular(14)))),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const AppSkeletonCard(height: 140),
+          const AppSkeletonCard(height: 140),
+        ],
       ),
     );
   }

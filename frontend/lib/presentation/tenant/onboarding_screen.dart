@@ -278,36 +278,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final isDesktop = constraints.maxWidth >= 960;
-            return Center(
+            final isDesktop = constraints.maxWidth >= 860;
+            return Align(
+              alignment: Alignment.topCenter,
               child: SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
-                  horizontal: isDesktop ? 36 : 16,
-                  vertical: 28,
+                  horizontal: isDesktop ? 32 : 16,
+                  vertical: isDesktop ? 24 : 16,
                 ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxWidth: isDesktop ? 1080 : 560,
+                    maxWidth: isDesktop ? 1200 : 600,
                   ),
                   child: AppFadeSlideIn(
-                    child: isDesktop
-                        ? Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                flex: 7,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(
-                                    right: 32,
-                                    top: 8,
-                                  ),
-                                  child: _buildGuideColumn(),
-                                ),
-                              ),
-                              Expanded(flex: 13, child: _buildFormPanel()),
-                            ],
-                          )
-                        : _buildFormPanel(),
+                    child: _buildFormPanel(isDesktop: isDesktop),
                   ),
                 ),
               ),
@@ -318,62 +302,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildGuideColumn() {
-    final spec = _activeSpec;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Pendaftaran Merchant Terverifikasi',
-          style: AppTextStyles.friendlyLead(fontSize: 13),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Sesuai untuk Warung, Kafe, Kelontong, Toko Bangunan, hingga Distributor.',
-          style: AppTextStyles.editorialHeading(fontSize: 23),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Tipe dipilih: ${spec.label}\n'
-          '• Fitur otomatis disesuaikan dengan alur kerja Anda.\n'
-          '• Satuan stok disiapkan otomatis (${spec.recommendedUnits.join(', ')}).\n'
-          '• Mendukung stok utama/inti (${spec.defaultBulkUnit ?? 'dus'}) & stok eceran (${spec.defaultBaseUnit}).',
-          style: const TextStyle(
-            color: AppColors.textSecondary,
-            fontSize: 13.5,
-            height: 1.6,
-          ),
-        ),
-        const SizedBox(height: 18),
-        _buildCheckRow('NIK dienkripsi & diaudit sesuai UU PDP No. 27/2022'),
-        const SizedBox(height: 10),
-        _buildCheckRow('Verifikasi admin menjaga ekosistem transaksi aman'),
-        const SizedBox(height: 10),
-        _buildCheckRow('Bisa menambah cabang & mengubah fitur setelah aktif'),
-      ],
-    );
-  }
-
-  Widget _buildCheckRow(String label) {
-    return Row(
-      children: [
-        const Icon(Icons.verified_outlined, color: AppColors.primary, size: 18),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(
-              color: AppColors.textBody,
-              fontSize: 13.2,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFormPanel() {
+  Widget _buildFormPanel({required bool isDesktop}) {
     final spec = _activeSpec;
 
     return AnimatedBuilder(
@@ -391,29 +320,71 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
           clipBehavior: Clip.antiAlias,
           child: Padding(
-            padding: const EdgeInsets.all(24),
+            padding: EdgeInsets.all(isDesktop ? 28 : 20),
             child: Form(
               key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Pengajuan Merchant & Verifikasi Usaha',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 17.5,
-                    fontWeight: FontWeight.w800,
-                  ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Pendaftaran Usaha Baru',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          const Text(
+                            'Pilih tipe usaha, atur modul fitur, lalu lengkapi data verifikasi.',
+                            style: TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 12.8,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isDesktop)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.pastelSky,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppColors.pastelSkyBorder),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.verified_user_outlined,
+                              size: 15,
+                              color: AppColors.primaryDark,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'Terenkripsi UU PDP 27/2022',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
-                const SizedBox(height: 2),
-                const Text(
-                  'Pilih kelompok bisnis Anda agar modul fitur & satuan stok otomatis disiapkan.',
-                  style: TextStyle(
-                    color: AppColors.textMuted,
-                    fontSize: 12.8,
-                  ),
-                ),
-                const SizedBox(height: 18),
+                const Divider(height: 24),
 
                 if (combinedError != null) ...[
                   Container(
@@ -449,7 +420,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ],
 
                 // 1. Business Type Grouping
-                _fieldLabel('1. Kelompok & Tipe Bisnis *'),
+                _fieldLabel('1. Tipe Bisnis *'),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -464,359 +435,161 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     );
                   }).toList(),
                 ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.pastelSky,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.pastelSkyBorder),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        spec.label,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
+                const SizedBox(height: 10),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  child: Container(
+                    key: ValueKey<String>(spec.id),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.pastelSky,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.pastelSkyBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.inventory_2_outlined,
+                          size: 18,
                           color: AppColors.primaryDark,
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${spec.subtitle}\nSatuan stok siap pakai: ${spec.recommendedUnits.join(', ')}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                          height: 1.4,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${spec.label}: ${spec.subtitle} Satuan: ${spec.recommendedUnits.join(', ')}.',
+                            style: const TextStyle(
+                              fontSize: 12.4,
+                              color: AppColors.textSecondary,
+                              height: 1.35,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
 
                 // 2. Adaptive Modules Preview & Customization
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(top: 6, bottom: 8),
                   title: const Text(
-                    '2. Modul Fitur Sesuai Tipe Usaha (Bisa Disesuaikan)',
+                    '2. Modul Fitur (Bisa Disesuaikan)',
                     style: TextStyle(
-                      fontSize: 13.2,
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                       color: AppColors.textLabel,
                     ),
                   ),
                   subtitle: Text(
-                    '${_enabledModules.values.where((v) => v).length} modul aktif otomatis untuk ${spec.label}',
+                    '${_enabledModules.values.where((v) => v).length} dari ${TenantModel.configurableFeatures.length} modul aktif',
                     style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
                   ),
-                  children: TenantModel.configurableFeatures.map((feat) {
-                    final key = feat['key']!;
-                    return SwitchListTile.adaptive(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(feat['label']!, style: const TextStyle(fontSize: 13)),
-                      value: _enabledModules[key] ?? true,
-                      onChanged: (v) => setState(() => _enabledModules[key] = v),
-                    );
-                  }).toList(),
-                ),
-                const Divider(height: 20),
-
-                // 3. Data Identitas Pemilik & Legalitas (KYC)
-                _fieldLabel('3. Nama Lengkap Pemilik (Sesuai KTP) *'),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_owner_name_input'),
-                  controller: _ownerNameController,
-                  decoration: _fieldDecoration(
-                    hint: 'Contoh: Budi Santoso',
-                    icon: Icons.badge_outlined,
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().length < 3) {
-                      return 'Nama lengkap pemilik wajib diisi minimal 3 karakter.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                _fieldLabel('NIK KTP (16 Digit — Terenkripsi UU PDP) *'),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_nik_input'),
-                  controller: _nikController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 16,
-                  decoration: _fieldDecoration(
-                    hint: '16 digit nomor induk kependudukan',
-                    icon: Icons.credit_card_outlined,
-                  ),
-                  validator: (val) {
-                    final digits = (val ?? '').replaceAll(RegExp(r'\D'), '');
-                    if (digits.length != 16) {
-                      return 'NIK wajib berupa tepat 16 digit angka.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 8),
-
-                _fieldLabel(
-                  spec.nibRequired
-                      ? 'Nomor Induk Berusaha / NIB (13 Digit) *'
-                      : 'Nomor Induk Berusaha / NIB (Opsional / Jika Ada)',
-                ),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_nib_input'),
-                  controller: _nibController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 13,
-                  decoration: _fieldDecoration(
-                    hint: '13 digit NIB OSS RBA',
-                    icon: Icons.verified_outlined,
-                    helper: spec.nibHint,
-                  ),
-                  validator: (val) {
-                    final trimmed = (val ?? '').trim();
-                    if (trimmed.isEmpty) {
-                      if (spec.nibRequired) {
-                        return 'NIB wajib diisi untuk tipe ${spec.label}.';
-                      }
-                      return null;
-                    }
-                    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
-                    if (digits.length != 13) {
-                      return 'Jika diisi, NIB harus berupa 13 digit angka.';
-                    }
-                    return null;
-                  },
+                  children: [
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final cols = box.maxWidth >= 680 ? 2 : 1;
+                        const spacing = 10.0;
+                        final itemWidth =
+                            (box.maxWidth - (spacing * (cols - 1))) / cols;
+                        return Wrap(
+                          spacing: spacing,
+                          runSpacing: 8,
+                          children: TenantModel.configurableFeatures.map((feat) {
+                            final key = feat['key']!;
+                            final enabled = _enabledModules[key] ?? true;
+                            return SizedBox(
+                              width: itemWidth,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => setState(
+                                  () => _enabledModules[key] = !enabled,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  curve: Curves.easeOutCubic,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: enabled
+                                        ? AppColors.canvas
+                                        : AppColors.surface,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: enabled
+                                          ? AppColors.primary.withValues(alpha: 0.35)
+                                          : AppColors.border,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              feat['label']!,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              feat['subtitle']!,
+                                              style: const TextStyle(
+                                                fontSize: 11.8,
+                                                color: AppColors.textMuted,
+                                                height: 1.3,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Switch.adaptive(
+                                        value: enabled,
+                                        onChanged: (v) => setState(
+                                          () => _enabledModules[key] = v,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                  ],
                 ),
                 const Divider(height: 22),
 
-                // 4. Identitas Usaha, Alamat, Deskripsi & Foto Lokasi
-                _fieldLabel('Nama Usaha / Toko / Warung *'),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_business_name_input'),
-                  controller: _businessNameController,
-                  onChanged: _onBusinessNameChanged,
-                  decoration: _fieldDecoration(
-                    hint: 'Contoh: Toko Bangunan Sumber Jaya',
-                    icon: Icons.business_outlined,
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Nama bisnis wajib diisi.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                _fieldLabel('Kode Alamat Usaha (Slug) *'),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_business_slug_input'),
-                  controller: _slugController,
-                  onChanged: (val) => setState(() => _isAutoSlug = val.isEmpty),
-                  decoration: _fieldDecoration(
-                    hint: 'toko-bangunan-sumber-jaya',
-                    icon: Icons.link_rounded,
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Slug bisnis wajib diisi.';
-                    }
-                    if (!RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(val.trim())) {
-                      return 'Format slug tidak valid.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Nama Cabang Pertama *'),
-                          const SizedBox(height: 6),
-                          TextFormField(
-                            key: const Key('onboarding_outlet_name_input'),
-                            controller: _outletNameController,
-                            decoration: _fieldDecoration(
-                              hint: 'Cabang Pusat',
-                              icon: Icons.storefront_outlined,
-                            ),
-                            validator: (val) {
-                              if (val == null || val.trim().isEmpty) {
-                                return 'Nama outlet wajib diisi.';
-                              }
-                              return null;
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Singkatan *'),
-                          const SizedBox(height: 6),
-                          TextFormField(
-                            key: const Key('onboarding_outlet_code_input'),
-                            controller: _outletCodeController,
-                            textCapitalization: TextCapitalization.characters,
-                            decoration: _fieldDecoration(
-                              hint: 'PUSAT',
-                              icon: Icons.tag,
-                            ),
-                            validator: (val) {
-                              if (val == null || val.trim().isEmpty) {
-                                return 'Kode outlet wajib diisi.';
-                              }
-                              return null;
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                _fieldLabel('Alamat Lengkap Lokasi Usaha *'),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_full_address_input'),
-                  controller: _addressController,
-                  maxLines: 2,
-                  decoration: _fieldDecoration(
-                    hint: 'Jl. Raya Pendidikan No. 12, Kec. Tambun Selatan, Kab. Bekasi 17510',
-                    icon: Icons.location_on_outlined,
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().length < 10) {
-                      return 'Alamat lengkap lokasi usaha wajib diisi minimal 10 karakter.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 12),
-
-                _fieldLabel('Deskripsi Usaha & Barang / Jasa Utama *'),
-                const SizedBox(height: 6),
-                TextFormField(
-                  key: const Key('onboarding_description_input'),
-                  controller: _descriptionController,
-                  maxLines: 2,
-                  decoration: _fieldDecoration(
-                    hint: 'Menjual semen zak/eceran, besi beton, cat, dan perlengkapan bangunan harian.',
-                    icon: Icons.description_outlined,
-                  ),
-                  validator: (val) {
-                    if (val == null || val.trim().length < 10) {
-                      return 'Deskripsi usaha wajib diisi minimal 10 karakter.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                // Foto Lokasi Usaha (Wajib min 1, max 2)
-                _fieldLabel('Foto Lokasi Usaha * (Wajib min. 1, Maks. 2 gambar)'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    ..._locationPhotos.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final photo = entry.value;
-                      final bytes = _decodeDataUrlBytes(photo.dataUrl);
-                      return Stack(
-                        children: [
-                          Container(
-                            width: 112,
-                            height: 86,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppColors.border),
-                              color: AppColors.canvas,
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: bytes != null
-                                ? Image.memory(bytes, fit: BoxFit.cover)
-                                : Center(
-                                    child: Text(
-                                      photo.filename,
-                                      style: const TextStyle(fontSize: 10.5),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ),
-                          ),
-                          Positioned(
-                            top: 2,
-                            right: 2,
-                            child: InkWell(
-                              onTap: () => setState(() => _locationPhotos.removeAt(idx)),
-                              child: const CircleAvatar(
-                                radius: 11,
-                                backgroundColor: AppColors.rose,
-                                child: Icon(Icons.close, size: 13, color: Colors.white),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    }),
-                    if (_locationPhotos.length < 2)
-                      OutlinedButton.icon(
-                        key: const Key('onboarding_pick_location_photo_button'),
-                        onPressed: _pickLocationPhoto,
-                        icon: const Icon(Icons.add_a_photo_outlined, size: 18),
-                        label: Text('Tambah Foto (${_locationPhotos.length}/2)'),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                // Gambar QRIS Static (Opsional)
-                _fieldLabel('Gambar QRIS Statis Toko (Opsional)'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const Key('onboarding_pick_qris_photo_button'),
-                      onPressed: _pickQrisStaticPhoto,
-                      icon: const Icon(Icons.qr_code_2_outlined, size: 18),
-                      label: Text(
-                        _qrisStaticPhoto == null
-                            ? 'Unggah Gambar QRIS Statis'
-                            : 'Ganti Gambar QRIS (${_qrisStaticPhoto!.filename})',
-                      ),
-                    ),
-                    if (_qrisStaticPhoto != null)
-                      TextButton.icon(
-                        onPressed: () => setState(() => _qrisStaticPhoto = null),
-                        icon: const Icon(Icons.delete_outline, size: 16, color: AppColors.rose),
-                        label: const Text('Hapus', style: TextStyle(color: AppColors.rose)),
-                      ),
-                  ],
-                ),
+                // 3 & 4. Identitas Pemilik & Lokasi Usaha (2 kolom di desktop)
+                if (isDesktop)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _buildIdentityFields(spec)),
+                      const SizedBox(width: 24),
+                      Expanded(child: _buildLocationAndMediaFields()),
+                    ],
+                  )
+                else ...[
+                  _buildIdentityFields(spec),
+                  const Divider(height: 22),
+                  _buildLocationAndMediaFields(),
+                ],
                 const SizedBox(height: 18),
 
                 // Persetujuan UU PDP No. 27 Tahun 2022
@@ -888,6 +661,304 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildIdentityFields(BusinessTypeSpec spec) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _fieldLabel('3. Nama Lengkap Pemilik (Sesuai KTP) *'),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_owner_name_input'),
+          controller: _ownerNameController,
+          decoration: _fieldDecoration(
+            hint: 'Contoh: Budi Santoso',
+            icon: Icons.badge_outlined,
+          ),
+          validator: (val) {
+            if (val == null || val.trim().length < 3) {
+              return 'Nama lengkap pemilik wajib diisi minimal 3 karakter.';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 12),
+        _fieldLabel('NIK KTP (16 Digit) *'),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_nik_input'),
+          controller: _nikController,
+          keyboardType: TextInputType.number,
+          maxLength: 16,
+          decoration: _fieldDecoration(
+            hint: '16 digit NIK KTP',
+            icon: Icons.credit_card_outlined,
+          ),
+          validator: (val) {
+            final digits = (val ?? '').replaceAll(RegExp(r'\D'), '');
+            if (digits.length != 16) {
+              return 'NIK wajib berupa tepat 16 digit angka.';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 8),
+        _fieldLabel(
+          spec.nibRequired
+              ? 'Nomor Induk Berusaha / NIB (13 Digit) *'
+              : 'NIB (Opsional / Jika Ada)',
+        ),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_nib_input'),
+          controller: _nibController,
+          keyboardType: TextInputType.number,
+          maxLength: 13,
+          decoration: _fieldDecoration(
+            hint: '13 digit NIB OSS RBA',
+            icon: Icons.verified_outlined,
+            helper: spec.nibHint,
+          ),
+          validator: (val) {
+            final trimmed = (val ?? '').trim();
+            if (trimmed.isEmpty) {
+              if (spec.nibRequired) {
+                return 'NIB wajib diisi untuk tipe ${spec.label}.';
+              }
+              return null;
+            }
+            final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+            if (digits.length != 13) {
+              return 'Jika diisi, NIB harus berupa 13 digit angka.';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 8),
+        _fieldLabel('Nama Usaha / Toko *'),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_business_name_input'),
+          controller: _businessNameController,
+          onChanged: _onBusinessNameChanged,
+          decoration: _fieldDecoration(
+            hint: 'Contoh: Toko Bangunan Sumber Jaya',
+            icon: Icons.business_outlined,
+          ),
+          validator: (val) {
+            if (val == null || val.trim().isEmpty) {
+              return 'Nama bisnis wajib diisi.';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 12),
+        _fieldLabel('Slug Usaha *'),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_business_slug_input'),
+          controller: _slugController,
+          onChanged: (val) => setState(() => _isAutoSlug = val.isEmpty),
+          decoration: _fieldDecoration(
+            hint: 'toko-bangunan-sumber-jaya',
+            icon: Icons.link_rounded,
+          ),
+          validator: (val) {
+            if (val == null || val.trim().isEmpty) {
+              return 'Slug bisnis wajib diisi.';
+            }
+            if (!RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(val.trim())) {
+              return 'Format slug tidak valid.';
+            }
+            return null;
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLocationAndMediaFields() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel('4. Nama Cabang Pertama *'),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    key: const Key('onboarding_outlet_name_input'),
+                    controller: _outletNameController,
+                    decoration: _fieldDecoration(
+                      hint: 'Cabang Pusat',
+                      icon: Icons.storefront_outlined,
+                    ),
+                    validator: (val) {
+                      if (val == null || val.trim().isEmpty) {
+                        return 'Nama outlet wajib diisi.';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel('Singkatan *'),
+                  const SizedBox(height: 6),
+                  TextFormField(
+                    key: const Key('onboarding_outlet_code_input'),
+                    controller: _outletCodeController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: _fieldDecoration(
+                      hint: 'PUSAT',
+                      icon: Icons.tag,
+                    ),
+                    validator: (val) {
+                      if (val == null || val.trim().isEmpty) {
+                        return 'Kode outlet wajib diisi.';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _fieldLabel('Alamat Lengkap Lokasi Usaha *'),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_full_address_input'),
+          controller: _addressController,
+          maxLines: 2,
+          decoration: _fieldDecoration(
+            hint: 'Jl. Raya Pendidikan No. 12, Bekasi 17510',
+            icon: Icons.location_on_outlined,
+          ),
+          validator: (val) {
+            if (val == null || val.trim().length < 10) {
+              return 'Alamat lengkap lokasi usaha wajib diisi minimal 10 karakter.';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 12),
+        _fieldLabel('Deskripsi Usaha & Produk Utama *'),
+        const SizedBox(height: 6),
+        TextFormField(
+          key: const Key('onboarding_description_input'),
+          controller: _descriptionController,
+          maxLines: 2,
+          decoration: _fieldDecoration(
+            hint: 'Menjual semen zak/eceran, besi, cat, dan alat bangunan.',
+            icon: Icons.description_outlined,
+          ),
+          validator: (val) {
+            if (val == null || val.trim().length < 10) {
+              return 'Deskripsi usaha wajib diisi minimal 10 karakter.';
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 14),
+        _fieldLabel('Foto Lokasi Usaha * (1–2 gambar)'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            ..._locationPhotos.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final photo = entry.value;
+              final bytes = _decodeDataUrlBytes(photo.dataUrl);
+              return Stack(
+                children: [
+                  Container(
+                    width: 112,
+                    height: 86,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                      color: AppColors.canvas,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: bytes != null
+                        ? Image.memory(bytes, fit: BoxFit.cover)
+                        : Center(
+                            child: Text(
+                              photo.filename,
+                              style: const TextStyle(fontSize: 10.5),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                  ),
+                  Positioned(
+                    top: 2,
+                    right: 2,
+                    child: InkWell(
+                      onTap: () => setState(() => _locationPhotos.removeAt(idx)),
+                      child: const CircleAvatar(
+                        radius: 11,
+                        backgroundColor: AppColors.rose,
+                        child: Icon(Icons.close, size: 13, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }),
+            if (_locationPhotos.length < 2)
+              OutlinedButton.icon(
+                key: const Key('onboarding_pick_location_photo_button'),
+                onPressed: _pickLocationPhoto,
+                icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                label: Text('Tambah Foto (${_locationPhotos.length}/2)'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _fieldLabel('QRIS Statis Toko (Opsional)'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('onboarding_pick_qris_photo_button'),
+              onPressed: _pickQrisStaticPhoto,
+              icon: const Icon(Icons.qr_code_2_outlined, size: 18),
+              label: Text(
+                _qrisStaticPhoto == null
+                    ? 'Unggah Gambar QRIS Statis'
+                    : 'Ganti Gambar QRIS (${_qrisStaticPhoto!.filename})',
+              ),
+            ),
+            if (_qrisStaticPhoto != null)
+              TextButton.icon(
+                onPressed: () => setState(() => _qrisStaticPhoto = null),
+                icon: const Icon(
+                  Icons.delete_outline,
+                  size: 16,
+                  color: AppColors.rose,
+                ),
+                label: const Text('Hapus', style: TextStyle(color: AppColors.rose)),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

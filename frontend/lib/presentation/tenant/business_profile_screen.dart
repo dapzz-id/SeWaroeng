@@ -190,19 +190,25 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
             final errorMessage = widget.tenantService.errorMessage;
             final tenant = widget.tenantService.activeTenant;
 
-            return Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20.0,
-                  vertical: 20.0,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final isDesktop = constraints.maxWidth >= 900;
+                return Align(
+                  alignment: Alignment.topCenter,
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isDesktop ? 28.0 : 16.0,
+                      vertical: 20.0,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: isDesktop ? 1140 : 640,
+                      ),
+                      child: Form(
+                        key: _formKey,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                         if (errorMessage != null) ...[
                           Container(
                             key: const Key('business_profile_error_banner'),
@@ -551,17 +557,16 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                         const SizedBox(height: 18),
 
                         _buildSectionCard(
-                          title: 'Pengaturan Fitur Toko (Kustomisasi Modul)',
+                          title: 'Modul & Fitur Usaha',
                           children: [
                             const Text(
-                              'Pilih fitur yang ingin ditampilkan di dashboard dan menu sesuai jenis usaha Anda. Misalnya toko bangunan atau kelontong dapat menonaktifkan Meja & Dapur.',
+                              'Aktifkan fitur sesuai kebutuhan operasional usaha Anda.',
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 12.8,
                                 color: AppColors.textSecondary,
-                                height: 1.45,
                               ),
                             ),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
@@ -596,52 +601,89 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 10),
-                            const Divider(height: 1, color: AppColors.border),
-                            ...TenantModel.configurableFeatures.map((feature) {
-                              final key = feature['key']!;
-                              final enabled = _enabledModules[key] ?? true;
-                              return Material(
-                                type: MaterialType.transparency,
-                                child: SwitchListTile.adaptive(
-                                  key: Key('module_toggle_$key'),
-                                  contentPadding: EdgeInsets.zero,
-                                  activeTrackColor: AppColors.primary,
-                                  title: Text(
-                                    feature['label']!,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.textPrimary,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    feature['subtitle']!,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      color: AppColors.textMuted,
-                                    ),
-                                  ),
-                                  value: enabled,
-                                  onChanged: (val) {
-                                    setState(() => _enabledModules[key] = val);
-                                  },
-                                ),
-                              );
-                            }),
+                            const SizedBox(height: 12),
+                            LayoutBuilder(
+                              builder: (context, box) {
+                                final cols = box.maxWidth >= 680 ? 2 : 1;
+                                const spacing = 10.0;
+                                final itemWidth =
+                                    (box.maxWidth - (spacing * (cols - 1))) /
+                                    cols;
+                                return Wrap(
+                                  spacing: spacing,
+                                  runSpacing: 8,
+                                  children: TenantModel.configurableFeatures.map((
+                                    feature,
+                                  ) {
+                                    final key = feature['key']!;
+                                    final enabled = _enabledModules[key] ?? true;
+                                    return SizedBox(
+                                      width: itemWidth,
+                                      child: Material(
+                                        color: enabled
+                                            ? AppColors.canvas
+                                            : AppColors.surface,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          side: BorderSide(
+                                            color: enabled
+                                                ? AppColors.primary
+                                                      .withValues(alpha: 0.3)
+                                                : AppColors.border,
+                                          ),
+                                        ),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: SwitchListTile.adaptive(
+                                          key: Key('module_toggle_$key'),
+                                          dense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 2,
+                                              ),
+                                          activeTrackColor: AppColors.primary,
+                                          title: Text(
+                                            feature['label']!,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                          ),
+                                          subtitle: Text(
+                                            feature['subtitle']!,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                          value: enabled,
+                                          onChanged: (val) {
+                                            setState(
+                                              () => _enabledModules[key] = val,
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
                           ],
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 18),
 
                         _buildSectionCard(
-                          title: 'QRIS Statis Toko (Pembayaran Pelanggan)',
+                          title: 'QRIS Statis Toko',
                           children: [
                             const Text(
-                              'Masukkan string QRIS statis milik toko Anda agar pelanggan bisa membayar via QRIS atau COD saat memesan. Dana QRIS masuk langsung ke merchant Anda.',
+                              'Digunakan untuk pembayaran QRIS pelanggan langsung ke merchant Anda.',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: AppColors.textSecondary,
-                                height: 1.4,
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -706,6 +748,8 @@ class _BusinessProfileScreenState extends State<BusinessProfileScreen> {
                   ),
                 ),
               ),
+            );
+              },
             );
           },
         ),

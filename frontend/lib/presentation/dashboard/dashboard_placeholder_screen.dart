@@ -806,15 +806,7 @@ class _DashboardPlaceholderScreenState
 
                 if (canDashboardKpi) ...[
                   if (_dashboardService.isLoading)
-                    const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(36.0),
-                        child: CircularProgressIndicator(
-                          color: AppColors.primary,
-                          strokeWidth: 2.2,
-                        ),
-                      ),
-                    )
+                    const AppDashboardSkeleton()
                   else if (_dashboardService.errorMessage != null)
                     _buildErrorBanner(_dashboardService.errorMessage!)
                   else if (_dashboardService.dashboardData != null)
