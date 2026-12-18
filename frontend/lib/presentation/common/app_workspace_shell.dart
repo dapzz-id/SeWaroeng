@@ -609,14 +609,14 @@ class _AppWorkspaceShellState extends State<AppWorkspaceShell> {
                     padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     child: Row(
                       children: [
-                        AppBrandMark(size: 30),
+                        AppBrandMark(size: 38),
                         SizedBox(width: 10),
                         Text(
                           'SeWaroeng',
                           style: TextStyle(
                             color: AppColors.textPrimary,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16.5,
                             letterSpacing: -0.3,
                           ),
                         ),
