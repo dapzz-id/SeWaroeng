@@ -626,14 +626,24 @@ class AppBrandMark extends StatelessWidget {
     return Container(
       width: size,
       height: size,
+      padding: EdgeInsets.all(size * 0.14),
       decoration: BoxDecoration(
-        color: filledBlue ? AppColors.primary : AppColors.textPrimary,
-        borderRadius: BorderRadius.circular(size * 0.24),
-      ),
-      child: Icon(
-        Icons.storefront_rounded,
         color: Colors.white,
-        size: size * 0.54,
+        borderRadius: BorderRadius.circular(size * 0.24),
+        border: Border.all(
+          color: filledBlue ? Colors.white24 : AppColors.border,
+          width: 1,
+        ),
+      ),
+      child: Image.asset(
+        'assets/images/sewaroeng_icon.png',
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => Icon(
+          Icons.storefront_rounded,
+          color: filledBlue ? AppColors.primary : AppColors.textPrimary,
+          size: size * 0.54,
+        ),
       ),
     );
   }

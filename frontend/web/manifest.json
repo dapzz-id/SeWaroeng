@@ -4,8 +4,8 @@
     "start_url": ".",
     "display": "standalone",
     "background_color": "#F8FAFC",
-    "theme_color": "#2563EB",
-    "description": "Panel Kasir & Manajemen Usaha Kuliner Modern",
+    "theme_color": "#093B33",
+    "description": "Sistem Kasir & Manajemen Usaha Modern",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
